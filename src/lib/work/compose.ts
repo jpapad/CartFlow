@@ -11,6 +11,7 @@ import { getSupplier } from "@/lib/suppliers/repository";
 import type { SupplierProfile } from "@/lib/suppliers/schema";
 import { computePrice, grossToNet, parsePrice } from "@/lib/pricing";
 import { getWork } from "./repository";
+import { checkPrice, type PriceCheck } from "./price-check";
 import { productFieldsSchema, type AiResult, type ProductFieldsDraft } from "./types";
 
 export { parsePrice } from "@/lib/pricing";
@@ -142,6 +143,7 @@ export type InsertPreview = {
   priceNet: number | null;
   priceGross: number | null;
   vatPercent: number;
+  priceCheck: PriceCheck;
   imageFiles: string[];
   imageSubfolder: string;
   seoKeyword: string | null;
@@ -209,7 +211,14 @@ export async function buildPayload(itemId: number, opts: { withImages: boolean; 
       `Με φορολογική κλάση «${taxClass}» το e-shop προσθέτει φόρους πάνω στην τιμή (${taxRatesText(ref, f.tax_class_id)}). Τα υπάρχοντα προϊόντα του e-shop δεν έχουν κλάση — αν δεν το θέλεις, βάλε «καμία».`,
     );
   const stockStatus = f?.stock_status_id ? (ref?.stock_statuses.find((s) => s.stock_status_id === f.stock_status_id)?.name ?? null) : null;
-  if (f && f.price === 0) warnings.push("Τιμή 0.");
+  const priceCheck = checkPrice({
+    final: f ? Math.round(f.price * (1 + vat / 100) * 100) / 100 : null,
+    catalogueRaw: item.priceRaw,
+    supplierPrice: work.supplierPrice,
+    rule: profile.pricing,
+    override: item.priceOverride,
+  });
+  for (const n of priceCheck.notes) (n.level === "error" ? problems : warnings).push(`Τιμή: ${n.text}`);
 
   const images = opts.withImages ? await approvedJpegs(itemId) : [];
   const approvedCount = opts.withImages ? images.length : (await approvedJpegs(itemId)).length;
@@ -235,6 +244,7 @@ export async function buildPayload(itemId: number, opts: { withImages: boolean; 
     priceNet: f?.price ?? null,
     priceGross: f ? Math.round(f.price * (1 + vat / 100) * 100) / 100 : null,
     vatPercent: vat,
+    priceCheck,
     imageFiles,
     imageSubfolder: profile.imageSubfolder,
     seoKeyword: f?.seo_keyword ?? null,
@@ -272,4 +282,25 @@ export async function buildPayload(itemId: number, opts: { withImages: boolean; 
     dry_run: opts.dryRun,
   };
   return { preview, payload };
+}
+
+/** Price check of one item's current draft, without building the payload (used by the queue). */
+export function itemPriceCheck(itemId: number): PriceCheck | null {
+  const item = getItem(itemId);
+  if (!item) return null;
+  const supplier = getSupplier(getScan(item.scanId)?.supplierId ?? "");
+  if (!supplier) return null;
+  const work = getWork(itemId);
+  const ref = getCachedReference()?.data ?? null;
+  const price = typeof work.fields.price === "number" ? work.fields.price : null;
+  // Not worked on yet → nothing to judge (sending still refuses a missing price).
+  if (price == null) return null;
+  const vat = vatPercent(ref, work.fields.tax_class_id ?? null);
+  return checkPrice({
+    final: Math.round(price * (1 + vat / 100) * 100) / 100,
+    catalogueRaw: item.priceRaw,
+    supplierPrice: work.supplierPrice,
+    rule: supplier.profile.pricing,
+    override: item.priceOverride,
+  });
 }

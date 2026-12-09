@@ -1,6 +1,7 @@
 import "server-only";
 import { getDb } from "@/lib/db";
 import { activationStates } from "./activation";
+import type { PriceCheck } from "./price-check";
 import type { AiResult, Candidate, ItemWork, ProductFieldsDraft, SendStatus, SupplierPrice } from "./types";
 
 type WorkRow = {
@@ -167,6 +168,8 @@ export type QueueRow = {
   ocActive: boolean;
   /** sent items only: id of the last activation that can be undone */
   activationUndoId: number | null;
+  /** filled by the page (not by listQueue): price sanity check of the current draft */
+  priceCheck?: PriceCheck | null;
 };
 
 /** The work queue = items selected in any scan, plus anything already worked on / sent. */

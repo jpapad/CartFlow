@@ -4,11 +4,12 @@ import { connection } from "next/server";
 import { IconQueue } from "@/components/icons";
 import { EmptyState, PageTitle, Skeleton } from "@/components/ui";
 import { QueueTable } from "@/components/work/queue-table";
+import { itemPriceCheck } from "@/lib/work/compose";
 import { listQueue } from "@/lib/work/repository";
 
 async function Queue({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   await connection();
-  const rows = listQueue();
+  const rows = listQueue().map((r) => ({ ...r, priceCheck: r.sendStatus === "sent" ? null : itemPriceCheck(r.itemId) }));
   const scan = (await searchParams).scan;
   if (rows.length === 0)
     return (

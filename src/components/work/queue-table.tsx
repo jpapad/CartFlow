@@ -52,13 +52,29 @@ export function QueueTable({
   const openCount = (g: Group) =>
     g.rows.filter((r) => r.sendStatus !== "sent").length;
 
-  const ready = rows.filter(
+  const pending = rows.filter(
     (r) => r.ready && (r.sendStatus === "none" || r.sendStatus === "error"),
   );
+  // A price that fails the check never goes into a batch.
+  const ready = pending.filter((r) => r.priceCheck?.level !== "error");
+  const badPrice = pending.filter((r) => r.priceCheck?.level === "error");
 
   const run = async () => {
     const todo = ready.slice(0, batch);
     if (todo.length === 0) return;
+    const doubtful = todo.filter((r) => r.priceCheck?.level === "warn");
+    if (
+      !dryRun &&
+      doubtful.length > 0 &&
+      !confirm(
+        `Έλεγχος τιμών: ${doubtful.length} από τα ${todo.length} θέλουν προσοχή:\n\n` +
+          doubtful
+            .map((r) => `• ${r.code}: ${r.priceCheck!.notes.map((n) => n.text).join(" / ")}`)
+            .join("\n") +
+          "\n\nΕίναι σωστές οι τιμές και συνεχίζω;",
+      )
+    )
+      return;
     if (
       !dryRun &&
       !confirm(
@@ -126,6 +142,25 @@ export function QueueTable({
     return <Badge dot>Σε εξέλιξη</Badge>;
   };
 
+  const priceCell = (r: QueueRow) => {
+    const c = r.priceCheck;
+    if (!c) return <span className="muted">—</span>;
+    const tip = [
+      ...c.refs.map((x) => `${x.label}: ${x.amount.toFixed(2)} → κανόνας ${x.gross.toFixed(2)} €`),
+      ...c.notes.map((n) => `${n.level === "error" ? "✗" : "⚠"} ${n.text}`),
+    ].join("\n");
+    const tone =
+      c.level === "error" ? "text-red-600" : c.level === "warn" ? "text-amber-600" : "text-emerald-600";
+    return (
+      <span className="flex items-center gap-1.5 text-sm tabular-nums" title={tip || "Η τιμή συμφωνεί με τον κανόνα"}>
+        {c.final != null ? `${c.final.toFixed(2).replace(".", ",")} €` : "—"}
+        <span className={`font-semibold ${tone}`} aria-label={c.level}>
+          {c.level === "error" ? "✗" : c.level === "warn" ? "⚠" : "✓"}
+        </span>
+      </span>
+    );
+  };
+
   const chip = (
     href: string,
     on: boolean,
@@ -182,6 +217,16 @@ export function QueueTable({
                 : ""}
           </span>
         </span>
+        {badPrice.length > 0 && (
+          <span
+            className="text-sm text-red-600"
+            title={badPrice
+              .map((r) => `${r.code}: ${r.priceCheck!.notes.map((n) => n.text).join(" / ")}`)
+              .join("\n")}
+          >
+            + {badPrice.length} με λάθος τιμή (δεν στέλνονται)
+          </span>
+        )}
         <span className="mx-2 hidden h-8 w-px bg-[var(--border)] sm:block" />
         <label className="flex items-center gap-1 text-sm">
           Παρτίδα
@@ -267,6 +312,7 @@ export function QueueTable({
                   <th className="pl-5">Κωδικός</th>
                   <th>Προϊόν</th>
                   <th>Πρόοδος</th>
+                  <th>Τιμή</th>
                   <th>Κατάσταση</th>
                   <th className="pr-5" />
                 </tr>
@@ -314,6 +360,7 @@ export function QueueTable({
                           </span>
                         </div>
                       </td>
+                      <td className="whitespace-nowrap">{priceCell(r)}</td>
                       <td>
                         {status(r)}
                         {r.sendError && (

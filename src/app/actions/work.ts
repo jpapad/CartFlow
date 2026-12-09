@@ -15,7 +15,7 @@ import { getSupplier } from "@/lib/suppliers/repository";
 import { fetchProductPage, searchSupplier } from "@/lib/suppliers/scrape";
 import { supplierJar } from "@/lib/suppliers/session";
 import { applyTransform } from "@/lib/suppliers/transform";
-import { AI_FIELDS, applyAi, buildPayload, defaultLanguageId, initialFields, supplierPriceHint, type InsertPreview } from "@/lib/work/compose";
+import { AI_FIELDS, applyAi, buildPayload, defaultLanguageId, initialFields, supplierPriceHint, titleSuffixFor, titleSuffixForItem, type InsertPreview } from "@/lib/work/compose";
 import {
   assertEditable,
   getWork,
@@ -28,6 +28,8 @@ import {
 } from "@/lib/work/repository";
 import { sendItem, type SendOutcome } from "@/lib/work/send";
 import { activateItems, undoActivation, type ActivationOutcome } from "@/lib/work/activation";
+import { fixTitles, type TitleFix } from "@/lib/ai/titles";
+import { baseTitle, needsTitleFix, sameLetters } from "@/lib/work/title";
 import type { AiResult, ProductFieldsDraft } from "@/lib/work/types";
 import type { ActionResult } from "./opencart";
 
@@ -189,7 +191,7 @@ export async function generateAiAction(itemId: number) {
         supplierTitle: work.supplierTitle,
         supplierText: work.supplierText,
         supplierUrl: work.supplierUrl,
-        titleSuffix: profile.titleSuffix,
+        titleSuffix: titleSuffixFor(item, profile, ref, work.fields.manufacturer_id ?? null),
         supplierNotes: profile.notes,
         categories: ref.categories.filter((c) => c.language_id === lang).map((c) => ({ id: c.category_id, path: c.path })),
         defaultCategoryId: profile.defaultCategoryId,
@@ -341,5 +343,47 @@ export async function undoActivationAction(changeId: number): Promise<ActionResu
     const out = await undoActivation(z.number().int().positive().parse(changeId));
     refresh();
     return out;
+  });
+}
+
+/** Titles of not-yet-sent items that break the shop convention (nothing is saved). */
+function titleTargets(itemIds: number[]) {
+  const out: { id: number; title: string; suffix: string }[] = [];
+  for (const id of itemIds) {
+    const item = getItem(id);
+    const work = getWork(id);
+    const name = typeof work.fields.name === "string" ? work.fields.name : "";
+    if (!item || !name || work.sendStatus === "sent" || work.sendStatus === "sending") continue;
+    const suffix = titleSuffixForItem(id) ?? "";
+    if (needsTitleFix(name, suffix)) out.push({ id, title: name, suffix });
+  }
+  return out;
+}
+
+/** Proposes corrected titles (convention + Greek accents via AI). Nothing is saved. */
+export async function previewTitleFixesAction(itemIds: number[]): Promise<ActionResult<TitleFix[]>> {
+  return guard(async () => {
+    const targets = titleTargets([...new Set(itemIdsSchema.parse(itemIds))]);
+    return targets.length ? await fixTitles(targets) : [];
+  });
+}
+
+/** Saves approved titles: only the title (and meta title when it was the same text), only on unsent items. */
+export async function applyTitleFixesAction(fixes: { id: number; after: string }[]): Promise<ActionResult<number>> {
+  return guard(() => {
+    const list = z.array(z.object({ id: z.number().int().positive(), after: z.string().trim().min(3).max(255) })).max(500).parse(fixes);
+    let n = 0;
+    for (const f of list) {
+      const t = titleTargets([f.id])[0];
+      // Only case / accents / suffix format may change — never the words themselves.
+      if (!t || !sameLetters(f.after, baseTitle(t.title, t.suffix))) continue;
+      const work = getWork(f.id);
+      const metaWasTitle = work.fields.meta_title === work.fields.name;
+      saveFields(f.id, { ...work.fields, name: f.after, ...(metaWasTitle ? { meta_title: f.after } : {}) });
+      setReady(f.id, work.ready);
+      n++;
+    }
+    refresh();
+    return n;
   });
 }

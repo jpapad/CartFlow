@@ -12,6 +12,7 @@ import type { SupplierProfile } from "@/lib/suppliers/schema";
 import { computePrice, grossToNet, parsePrice } from "@/lib/pricing";
 import { getWork } from "./repository";
 import { checkPrice, type PriceCheck } from "./price-check";
+import { baseTitle } from "./title";
 import { productFieldsSchema, type AiResult, type ProductFieldsDraft } from "./types";
 
 export { parsePrice } from "@/lib/pricing";
@@ -48,6 +49,26 @@ export function manufacturerHint(item: ScanItem, profile: SupplierProfile, ref: 
   if (profile.manufacturerSource !== "title") return null;
   const options = (ref?.manufacturers ?? []).map((m) => ({ id: m.manufacturer_id, label: m.name }));
   return detectManufacturer(item.title, options);
+}
+
+/**
+ * The word after " - " at the end of the title: the supplier's fixed suffix if it has one (e.g. TOBAKI),
+ * otherwise the product's manufacturer/brand (e.g. MTX, FEDERAL, ASPIRA).
+ */
+export function titleSuffixFor(item: ScanItem, profile: SupplierProfile, ref: ReferenceData | null, manufacturerId: number | null | undefined): string {
+  if (profile.titleSuffix.trim()) return profile.titleSuffix.trim();
+  const byId = manufacturerId ? ref?.manufacturers.find((m) => m.manufacturer_id === manufacturerId)?.name : null;
+  const name = byId ?? manufacturerHint(item, profile, ref)?.name ?? null;
+  return name ? name.trim().toLocaleUpperCase("en") : "";
+}
+
+/** Same, loading everything from the item id (null if the item/supplier is gone). */
+export function titleSuffixForItem(itemId: number): string | null {
+  const item = getItem(itemId);
+  const supplier = item ? getSupplier(getScan(item.scanId)?.supplierId ?? "") : null;
+  if (!item || !supplier) return null;
+  const ref = getCachedReference()?.data ?? null;
+  return titleSuffixFor(item, supplier.profile, ref, getWork(itemId).fields.manufacturer_id ?? null);
 }
 
 /** Initial draft from catalogue + supplier profile (no AI). */
@@ -90,8 +111,12 @@ export function initialFields(item: ScanItem, profile: SupplierProfile, ref: Ref
   // This shop keeps products WITHOUT a tax class and stores the final price (VAT included):
   // no class → the stored price is the final one; with a class, OpenCart adds that class's taxes.
   const net = final == null ? undefined : grossToNet(final, ocVat);
-  let name = item.title.replace(/\s+/g, " ").trim().toUpperCase();
-  if (profile.titleSuffix && name && !name.endsWith(profile.titleSuffix.toUpperCase())) name = `${name} ${profile.titleSuffix}`;
+  // Shop convention «Περιέλιξη PIAGGIO … - MTX» (accents are added by the AI / «Διόρθωση τίτλων»).
+  const manufacturerId = (() => {
+    const h = manufacturerHint(item, profile, ref);
+    return h?.kind === "existing" ? h.id : profile.manufacturerId;
+  })();
+  const name = item.title.trim() ? baseTitle(item.title, titleSuffixFor(item, profile, ref, manufacturerId)) : "";
   return {
     name: name || undefined,
     description: "",
@@ -101,10 +126,7 @@ export function initialFields(item: ScanItem, profile: SupplierProfile, ref: Ref
     tag: "",
     seo_keyword: slugify(`${item.title} ${item.code}`).slice(0, 180) || undefined,
     category_ids: profile.defaultCategoryId ? [profile.defaultCategoryId] : [],
-    manufacturer_id: (() => {
-      const h = manufacturerHint(item, profile, ref);
-      return h?.kind === "existing" ? h.id : profile.manufacturerId;
-    })(),
+    manufacturer_id: manufacturerId,
     tax_class_id: profile.defaultTaxClassId,
     stock_status_id: profile.defaultStockStatusId,
     price: net == null ? undefined : Math.round(net * 10000) / 10000,

@@ -170,6 +170,10 @@ export type QueueRow = {
   activationUndoId: number | null;
   /** filled by the page (not by listQueue): price sanity check of the current draft */
   priceCheck?: PriceCheck | null;
+  /** product title of the draft (null = not set yet) */
+  name: string | null;
+  /** filled by the page: the title does not follow the shop convention */
+  titleFix?: boolean;
 };
 
 /** The work queue = items selected in any scan, plus anything already worked on / sent. */
@@ -179,6 +183,7 @@ export function listQueue(): QueueRow[] {
       `SELECT i.id AS item_id, i.scan_id, s.file_name, s.supplier_id, i.code, i.title, i.price_raw, i.oc_status, i.selected,
               w.supplier_url, w.ai_json IS NOT NULL AS has_ai, COALESCE(w.ready, 0) AS ready,
               COALESCE(w.send_status, 'none') AS send_status, w.oc_product_id, w.send_error,
+              json_extract(w.fields_json, '$.name') AS draft_name,
               (SELECT COUNT(*) FROM item_images im WHERE im.item_id = i.id AND im.approved = 1) AS images_approved
        FROM scan_items i
        JOIN scans s ON s.id = i.scan_id
@@ -205,6 +210,7 @@ export function listQueue(): QueueRow[] {
     sendStatus: r.send_status as SendStatus,
     ocProductId: r.oc_product_id as number | null,
     sendError: r.send_error as string | null,
+    name: (r.draft_name as string | null) || null,
     ocActive: states.get(r.item_id as number)?.active ?? false,
     activationUndoId: states.get(r.item_id as number)?.undoId ?? null,
   }));

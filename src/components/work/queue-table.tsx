@@ -2,13 +2,12 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
-import { sendAction } from "@/app/actions/work";
-import { Badge, Notice } from "@/components/ui";
+import { useState } from "react";
+import { Badge } from "@/components/ui";
 import { ActivationBox } from "./activation-box";
+import { SendDialog } from "./send-dialog";
+import { TitleFixBox } from "./title-fix-box";
 import type { QueueRow } from "@/lib/work/repository";
-
-type Log = { code: string; ok: boolean; text: string };
 
 type Group = {
   scanId: string;
@@ -26,11 +25,7 @@ export function QueueTable({
   scan: string | null;
 }) {
   const router = useRouter();
-  const [batch, setBatch] = useState(5);
-  const [dryRun, setDryRun] = useState(true);
-  const [running, setRunning] = useState(false);
-  const [log, setLog] = useState<Log[]>([]);
-  const stopRef = useRef(false);
+  const [sending, setSending] = useState(false);
 
   const groups: Group[] = [];
   for (const r of allRows) {
@@ -58,54 +53,6 @@ export function QueueTable({
   // A price that fails the check never goes into a batch.
   const ready = pending.filter((r) => r.priceCheck?.level !== "error");
   const badPrice = pending.filter((r) => r.priceCheck?.level === "error");
-
-  const run = async () => {
-    const todo = ready.slice(0, batch);
-    if (todo.length === 0) return;
-    const doubtful = todo.filter((r) => r.priceCheck?.level === "warn");
-    if (
-      !dryRun &&
-      doubtful.length > 0 &&
-      !confirm(
-        `Έλεγχος τιμών: ${doubtful.length} από τα ${todo.length} θέλουν προσοχή:\n\n` +
-          doubtful
-            .map((r) => `• ${r.code}: ${r.priceCheck!.notes.map((n) => n.text).join(" / ")}`)
-            .join("\n") +
-          "\n\nΕίναι σωστές οι τιμές και συνεχίζω;",
-      )
-    )
-      return;
-    if (
-      !dryRun &&
-      !confirm(
-        `Δημιουργία ${todo.length} ΝΕΩΝ προϊόντων στο OpenCart (ανενεργά, status=0)${current ? ` από τον κατάλογο «${current.file}»` : ""};`,
-      )
-    )
-      return;
-    stopRef.current = false;
-    setRunning(true);
-    setLog([]);
-    for (const r of todo) {
-      if (stopRef.current) break;
-      const res = await sendAction(r.itemId, dryRun);
-      const entry: Log = !res.ok
-        ? { code: r.code, ok: false, text: res.error }
-        : res.data.ok
-          ? {
-              code: r.code,
-              ok: true,
-              text: res.data.dryRun
-                ? "Dry-run OK (δεν γράφτηκε τίποτα)"
-                : `Δημιουργήθηκε product_id ${res.data.productId}`,
-            }
-          : { code: r.code, ok: false, text: res.data.error };
-      setLog((l) => [...l, entry]);
-      // On a real run, stop at the first failure so nothing unexpected piles up.
-      if (!dryRun && !entry.ok) break;
-    }
-    setRunning(false);
-    router.refresh();
-  };
 
   const status = (r: QueueRow) => {
     if (r.sendStatus === "sent")
@@ -227,59 +174,20 @@ export function QueueTable({
             + {badPrice.length} με λάθος τιμή (δεν στέλνονται)
           </span>
         )}
-        <span className="mx-2 hidden h-8 w-px bg-[var(--border)] sm:block" />
-        <label className="flex items-center gap-1 text-sm">
-          Παρτίδα
-          <select
-            className="input w-20"
-            value={batch}
-            onChange={(e) => setBatch(Number(e.target.value))}
-            disabled={running}
-          >
-            {[1, 3, 5, 10].map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex items-center gap-1 text-sm">
-          <input
-            type="checkbox"
-            checked={dryRun}
-            onChange={(e) => setDryRun(e.target.checked)}
-            disabled={running}
-          />
-          Dry-run (έλεγχος χωρίς εγγραφή)
-        </label>
         <button
-          className={dryRun ? "btn" : "btn-primary"}
-          disabled={running || ready.length === 0}
-          onClick={run}
+          className="btn-primary ml-auto"
+          disabled={ready.length === 0}
+          onClick={() => setSending(true)}
         >
-          {running
-            ? "Εκτέλεση…"
-            : dryRun
-              ? "Δοκιμή παρτίδας"
-              : "Δημιουργία παρτίδας στο OpenCart"}
+          Αποστολή έτοιμων ({ready.length})…
         </button>
-        {running && (
-          <button className="btn" onClick={() => (stopRef.current = true)}>
-            Διακοπή μετά το τρέχον
-          </button>
-        )}
       </div>
-      {log.length > 0 && (
-        <Notice tone={log.every((l) => l.ok) ? "ok" : "warn"}>
-          <ul className="space-y-0.5">
-            {log.map((l, i) => (
-              <li key={i}>
-                <span className="font-mono">{l.code}</span> — {l.ok ? "✓" : "✗"}{" "}
-                {l.text}
-              </li>
-            ))}
-          </ul>
-        </Notice>
+      {sending && (
+        <SendDialog
+          rows={pending}
+          scopeLabel={current ? current.file : groups.length > 1 ? "όλοι οι κατάλογοι" : null}
+          onClose={() => setSending(false)}
+        />
       )}
       {shown.map((g) => (
         <section key={g.scanId} className="card overflow-hidden p-0">
@@ -305,6 +213,7 @@ export function QueueTable({
               </Link>
             )}
           </header>
+          <TitleFixBox rows={g.rows} />
           <div className="overflow-x-auto">
             <table className="table">
               <thead>
@@ -338,8 +247,13 @@ export function QueueTable({
                         {r.code}
                       </td>
                       <td className="max-w-md">
-                        <div className="truncate">
-                          {r.title || <span className="muted">—</span>}
+                        <div className="truncate" title={r.name && r.name !== r.title ? `Κατάλογος: ${r.title}` : undefined}>
+                          {r.name || r.title || <span className="muted">—</span>}
+                          {r.titleFix && (
+                            <span className="ml-1.5 text-xs text-amber-600" title="Ο τίτλος δεν ακολουθεί τη μορφή του e-shop">
+                              ⚠ τίτλος
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td>

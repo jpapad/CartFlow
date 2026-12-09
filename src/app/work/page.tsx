@@ -4,12 +4,17 @@ import { connection } from "next/server";
 import { IconQueue } from "@/components/icons";
 import { EmptyState, PageTitle, Skeleton } from "@/components/ui";
 import { QueueTable } from "@/components/work/queue-table";
-import { itemPriceCheck } from "@/lib/work/compose";
+import { itemPriceCheck, titleSuffixForItem } from "@/lib/work/compose";
 import { listQueue } from "@/lib/work/repository";
+import { needsTitleFix } from "@/lib/work/title";
 
 async function Queue({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   await connection();
-  const rows = listQueue().map((r) => ({ ...r, priceCheck: r.sendStatus === "sent" ? null : itemPriceCheck(r.itemId) }));
+  const rows = listQueue().map((r) => ({
+    ...r,
+    priceCheck: r.sendStatus === "sent" ? null : itemPriceCheck(r.itemId),
+    titleFix: r.sendStatus !== "sent" && !!r.name && needsTitleFix(r.name, titleSuffixForItem(r.itemId) ?? ""),
+  }));
   const scan = (await searchParams).scan;
   if (rows.length === 0)
     return (

@@ -3,6 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { AiResult } from "@/lib/work/types";
+import { withSuffix } from "@/lib/work/title";
 import { sanitizeDescription } from "./sanitize";
 
 /**
@@ -89,9 +90,9 @@ export async function enrichProduct(input: EnrichInput): Promise<{ result: AiRes
     input.supplierTitle ? `Τίτλος στη σελίδα του προμηθευτή: ${input.supplierTitle}` : null,
     input.supplierUrl ? `URL προμηθευτή: ${input.supplierUrl}` : null,
     input.supplierText ? `Περιγραφή από τη σελίδα του προμηθευτή:\n<supplier_page>\n${input.supplierText.slice(0, 6000)}\n</supplier_page>` : null,
-    `Σύμβαση τίτλου καταστήματος: ΚΕΦΑΛΑΙΑ, στην ΙΔΙΑ ΓΛΩΣΣΑ με τον τίτλο του καταλόγου / του προμηθευτή — ΜΗΝ μεταφράζεις (ελληνικός τίτλος μένει ελληνικός, αγγλικός μένει αγγλικός). Όνομα προϊόντος + μάρκα μοτοσυκλέτας/μοντέλο/συμβατότητα αν είναι γνωστά. Μπορείς να αναπτύξεις συντομογραφίες μάρκας (HON → HONDA, YAM → YAMAHA, SUZ → SUZUKI, KAW → KAWASAKI) και να διορθώσεις προφανή τυπογραφικά λάθη σε ονόματα μοντέλων (π.χ. SURPA → SUPRA) — κάθε τέτοια διόρθωση γράψ' την στα warnings${
-      input.titleSuffix ? `, και ΠΑΝΤΑ τελειώνει με τη λέξη «${input.titleSuffix}»` : ""
-    }. Παραδείγματα υπαρχόντων προϊόντων: «ΑΝΟΡΘΩΤΗΣ HONDA WAVE 110 2012-2015 6 ΦΙΣ MTX», «CLUTCH LIFTER PRO RACING Z125 TOBAKI».`,
+    `Σύμβαση τίτλου καταστήματος: ελληνικές λέξεις με πεζά και ΣΩΣΤΟΥΣ ΤΟΝΟΥΣ, μόνο το πρώτο γράμμα του τίτλου κεφαλαίο· λατινικές λέξεις (μάρκες, μοντέλα) και κωδικοί με ΚΕΦΑΛΑΙΑ· στην ΙΔΙΑ ΓΛΩΣΣΑ με τον τίτλο του καταλόγου / του προμηθευτή — ΜΗΝ μεταφράζεις (ελληνικός τίτλος μένει ελληνικός, αγγλικός μένει αγγλικός). Όνομα προϊόντος + μάρκα μοτοσυκλέτας/μοντέλο/συμβατότητα αν είναι γνωστά. Μπορείς να αναπτύξεις συντομογραφίες μάρκας (HON → HONDA, YAM → YAMAHA, SUZ → SUZUKI, KAW → KAWASAKI) και να διορθώσεις προφανή τυπογραφικά λάθη σε ονόματα μοντέλων (π.χ. SURPA → SUPRA) — κάθε τέτοια διόρθωση γράψ' την στα warnings${
+      input.titleSuffix ? `, και ΠΑΝΤΑ τελειώνει με « - ${input.titleSuffix}» (παύλα με κενά πριν)` : ""
+    }. Παραδείγματα: «Περιέλιξη PIAGGIO BEVERLY / GILERA NEXUS / X9 500 - MTX», «Ανορθωτής HONDA WAVE 110 2012-2015 6 ΦΙΣ - MTX», «CLUTCH LIFTER PRO RACING Z125 - TOBAKI».`,
     input.supplierNotes ? `Σημειώσεις χειριστή για τον προμηθευτή: ${input.supplierNotes}` : null,
     input.defaultCategoryId ? `Προεπιλεγμένη κατηγορία προμηθευτή: ${input.defaultCategoryId}` : null,
   ]
@@ -146,8 +147,7 @@ export async function enrichProduct(input: EnrichInput): Promise<{ result: AiRes
   if (dropped.length) warnings.push(`Αγνοήθηκαν κατηγορίες που δεν υπάρχουν στο κατάστημα: ${dropped.join(", ")}.`);
   if (cats.length === 0 && input.defaultCategoryId && validIds.has(input.defaultCategoryId)) cats.push(input.defaultCategoryId);
 
-  let name = out.name.replace(/\s+/g, " ").trim();
-  if (input.titleSuffix && !name.toUpperCase().endsWith(input.titleSuffix.toUpperCase())) name = `${name} ${input.titleSuffix}`;
+  const name = withSuffix(out.name, input.titleSuffix);
 
   const slug = out.seo_keyword
     .toLowerCase()

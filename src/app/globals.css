@@ -1,26 +1,195 @@
 @import "tailwindcss";
 
+/* Dark mode = data-theme="dark" on <html> (set before paint by the script in layout.tsx). */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* ───────────────────────── Design tokens ───────────────────────── */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #f5f6f8;
+  --foreground: #0b0f19;
+  --surface: #ffffff;
+  --surface-2: #f9fafb;
+  --border: #e6e8ec;
+  --border-strong: #c9ced8;
+  --muted: #5f6776;
+  --primary: #4b55f0;
+  --primary-hover: #3d46d6;
+  --primary-soft: #eef0ff;
+  --primary-text: #3340d6;
+  --ring: rgb(75 85 240 / 0.28);
+  --kbd: #f1f2f5;
+  --selected: #f5f6ff;
+  --rail: #ffffff;
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --background: #0b0d12;
+  --foreground: #eceef3;
+  --surface: #12151c;
+  --surface-2: #171b23;
+  --border: #232836;
+  --border-strong: #343b4d;
+  --muted: #9aa3b5;
+  --primary: #5b64f5;
+  --primary-hover: #7880ff;
+  --primary-soft: #1e2240;
+  --primary-text: #aab4ff;
+  --ring: rgb(120 128 255 / 0.35);
+  --kbd: #1c202b;
+  --selected: #171b2e;
+  --rail: #0e1117;
+  color-scheme: dark;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-primary: var(--primary);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-text: var(--primary-text);
+  --color-selected: var(--selected);
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display: var(--font-inter-tight), var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans);
+  font-feature-settings: "cv11", "ss01", "tnum";
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: var(--primary-soft);
+}
+
+/* ───────────────────────── Components ───────────────────────── */
+@layer components {
+  .card {
+    @apply rounded-2xl border p-5;
+    background: var(--surface);
+    border-color: var(--border);
+  }
+  .card-header {
+    @apply mb-4 flex flex-wrap items-start gap-3;
+  }
+  .card-title {
+    @apply text-base font-semibold tracking-tight;
+  }
+
+  .btn,
+  .btn-primary,
+  .btn-danger,
+  .btn-ghost {
+    @apply inline-flex h-10 items-center justify-center gap-2 rounded-xl px-3.5 text-sm font-semibold whitespace-nowrap transition-all duration-150 select-none disabled:pointer-events-none disabled:opacity-45;
+    outline: none;
+  }
+  .btn:focus-visible,
+  .btn-primary:focus-visible,
+  .btn-danger:focus-visible,
+  .btn-ghost:focus-visible {
+    box-shadow: 0 0 0 3px var(--ring);
+  }
+  .btn {
+    @apply border active:scale-[0.98];
+    background: var(--surface);
+    border-color: var(--border);
+  }
+  .btn:hover {
+    background: var(--surface-2);
+  }
+  .btn-primary {
+    @apply text-white active:scale-[0.98];
+    background: var(--primary);
+  }
+  .btn-primary:hover {
+    background: var(--primary-hover);
+  }
+  .btn-danger {
+    @apply border border-red-300/70 text-red-700 hover:bg-red-50 dark:border-red-500/30 dark:text-red-300 dark:hover:bg-red-500/10;
+  }
+  .btn-ghost {
+    @apply hover:bg-black/5 dark:hover:bg-white/5;
+  }
+  .btn-lg {
+    @apply h-11 px-5 text-[15px];
+  }
+
+  .input {
+    @apply w-full rounded-xl border px-3 py-2 text-sm transition outline-none placeholder:opacity-50 disabled:opacity-60;
+    background: var(--surface);
+    border-color: var(--border);
+  }
+  .input:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px var(--ring);
+  }
+  select.input {
+    @apply cursor-pointer;
+  }
+
+  .label {
+    @apply mb-1.5 block text-xs font-medium tracking-wide;
+    color: var(--muted);
+  }
+  .muted {
+    color: var(--muted);
+  }
+  .kbd {
+    @apply inline-flex min-w-5 items-center justify-center rounded-md border px-1.5 py-px font-mono text-[11px] leading-4;
+    background: var(--kbd);
+    border-color: var(--border);
+    color: var(--muted);
+  }
+  .display {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+  }
+
+  .table {
+    @apply w-full text-left text-sm;
+  }
+  .table th {
+    @apply sticky top-0 z-[1] border-b px-3 py-2.5 text-xs font-medium;
+    background: var(--surface-2);
+    border-color: var(--border);
+    color: var(--muted);
+  }
+  .table td {
+    @apply border-b px-3 py-2.5 align-top;
+    border-color: var(--border);
+  }
+  .table tbody tr {
+    @apply transition-colors;
+  }
+  .table tbody tr:hover {
+    background: var(--surface-2);
+  }
+
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium;
+  }
+
+  /* segmented tabs */
+  .tabs {
+    @apply inline-flex rounded-xl p-1;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+  .tab {
+    @apply rounded-lg px-3 py-1.5 text-sm font-medium transition;
+    color: var(--muted);
+  }
+  .tab[data-active="true"] {
+    background: var(--surface);
+    color: var(--foreground);
+    @apply shadow-sm;
+  }
 }

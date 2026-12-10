@@ -15,7 +15,8 @@ export type ActivationState = {
   undoId: number | null;
 };
 
-export type ActivationOutcome = { itemId: number; ok: boolean; message?: string };
+/** fatal = the bridge refuses the action altogether (old bridge, no permission, bad token, no connection) → stop the run */
+export type ActivationOutcome = { itemId: number; ok: boolean; message?: string; fatal?: boolean };
 
 type Target = { itemId: number; productId: number; model: string };
 
@@ -118,8 +119,11 @@ export async function activateItems(itemIds: number[]): Promise<ActivationOutcom
         continue;
       }
       log(t, 0, 1, "failed", m.text);
-      out.push({ itemId: id, ok: false, message: m.text });
-      if (!(e instanceof BridgeError) || m.code === "activate_disabled" || m.code === "unknown_action" || m.code === "unauthorized" || m.code === "forbidden") break;
+      const fatal =
+        !(e instanceof BridgeError) ||
+        ["activate_disabled", "unknown_action", "unauthorized", "forbidden", "network", "timeout", "bad_response", "not_configured"].includes(m.code);
+      out.push({ itemId: id, ok: false, message: m.text, fatal });
+      if (fatal) break;
     }
   }
   return out;

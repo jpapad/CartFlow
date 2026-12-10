@@ -3,7 +3,8 @@
  *
  *   "ΑΝΟΡΘΩΤΗΣ AGILITY 300/ X-TOWN 125-300 16-20 6Κ MTX" → MTX
  *
- * 1. any word / 2–3-word phrase of the title that IS a shop manufacturer (closest to the end wins)
+ * 1. any word / 2–3-word phrase of the title that IS a shop manufacturer, or a supplier alias of one
+ *    (e.g. «TW» → TAIWAN) — closest to the end wins
  * 2. otherwise the LAST word, if it looks like a brand: Latin letters (Greek look-alikes such as
  *    «ΜΤΧ» typed in Greek count as Latin), no digits, not a common descriptive word
  *
@@ -42,7 +43,13 @@ export type ManufacturerHint =
   | { kind: "existing"; id: number; name: string; word: string }
   | { kind: "new"; name: string; word: string };
 
-export function detectManufacturer(title: string, manufacturers: ManufacturerOption[]): ManufacturerHint | null {
+export type ManufacturerAlias = { word: string; manufacturerId: number };
+
+export function detectManufacturer(
+  title: string,
+  manufacturers: ManufacturerOption[],
+  aliases: ManufacturerAlias[] = [],
+): ManufacturerHint | null {
   const words = title
     .split(/[\s,;()[\]{}|]+/)
     .map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}&+]+$/gu, ""))
@@ -51,6 +58,12 @@ export function detectManufacturer(title: string, manufacturers: ManufacturerOpt
 
   // 1) known manufacturers, longest phrase first, closest to the end
   const byKey = new Map<string, ManufacturerOption>();
+  // supplier aliases first («TW» → TAIWAN); ignored if the manufacturer no longer exists
+  for (const a of aliases) {
+    const m = manufacturers.find((o) => o.id === a.manufacturerId);
+    const k = nameKey(a.word);
+    if (m && k && !byKey.has(k)) byKey.set(k, m);
+  }
   for (const m of manufacturers) {
     const k = nameKey(m.label);
     if (k.length >= 2 && !/^\d+$/.test(k) && !byKey.has(k)) byKey.set(k, m);

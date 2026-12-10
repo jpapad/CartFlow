@@ -53,11 +53,12 @@ if (!class_exists('CartflowBridgeHalt')) {
 if (!class_exists('CartflowBridgeRuntime')) {
     class CartflowBridgeRuntime
     {
-        const VERSION = '2.6.0';
+        const VERSION = '2.7.0';
         const ALLOW_CREATE = __ALLOW_CREATE__;
         const ALLOW_PRICE_UPDATE = __ALLOW_PRICE_UPDATE__;
         const ALLOW_ACTIVATE = __ALLOW_ACTIVATE__;
-        const MODE = self::ALLOW_CREATE ? (self::ALLOW_PRICE_UPDATE ? 'read+create-new+price' : 'read+create-new') : (self::ALLOW_PRICE_UPDATE ? 'read+price' : 'read-only') . (self::ALLOW_ACTIVATE ? '+activate' : '');
+        const ALLOW_STOCK = __ALLOW_STOCK__;
+        const MODE = (self::ALLOW_CREATE ? 'read+create-new' : 'read-only') . (self::ALLOW_PRICE_UPDATE ? '+price' : '') . (self::ALLOW_ACTIVATE ? '+activate' : '') . (self::ALLOW_STOCK ? '+stock' : '');
         const MAX_IMAGES = 8;
         const MAX_IMAGE_BYTES = 6291456; // 6MB per image
         const MAX_BODY_BYTES = 33554432; // 32MB (8 images × ~1MB base64 is far below)
@@ -320,6 +321,12 @@ if (!class_exists('CartflowBridgeRuntime')) {
                     }
                     $this->ok($this->setManufacturerImage());
                     break;
+                case 'set-quantity':
+                    if (!self::ALLOW_STOCK) {
+                        $this->fail(403, 'stock_disabled', 'Quantity changes are disabled (build the package with --allow-stock).');
+                    }
+                    $this->ok($this->setQuantity());
+                    break;
                 case 'set-status':
                     if (!self::ALLOW_ACTIVATE) {
                         $this->fail(403, 'activate_disabled', 'Status changes are disabled (build the package with --allow-activate).');
@@ -352,6 +359,7 @@ if (!class_exists('CartflowBridgeRuntime')) {
                 'allow_create' => self::ALLOW_CREATE,
                 'allow_price_update' => self::ALLOW_PRICE_UPDATE,
                 'allow_activate' => self::ALLOW_ACTIVATE,
+                'allow_stock' => self::ALLOW_STOCK,
                 'image_dir_writable' => self::ALLOW_CREATE && defined('DIR_IMAGE') ? is_writable(DIR_IMAGE . 'catalog/') : null,
             );
         }
@@ -743,6 +751,58 @@ if (!class_exists('CartflowBridgeRuntime')) {
             return array('dry_run' => false, 'product_id' => $pid, 'from' => $from, 'to' => $to);
         }
 
+        /**
+         * Sets the quantity of ONE product (quantity column only), only if it still equals `from`.
+         * CartFlow calls it only for products it created itself.
+         */
+        private function setQuantity()
+        {
+            if (!isset($_SERVER['REQUEST_METHOD']) || $_SERVER['REQUEST_METHOD'] !== 'POST') {
+                $this->fail(405, 'method_not_allowed', 'Use POST.');
+            }
+            $b = json_decode((string)file_get_contents('php://input', false, null, 0, 16384), true);
+            if (!is_array($b)) $this->fail(400, 'bad_request', 'Invalid JSON.');
+            try {
+                $pid = isset($b['product_id']) && is_int($b['product_id']) ? $b['product_id'] : 0;
+                if ($pid <= 0) throw new InvalidArgumentException('product_id is required');
+                $model = self::str($b, 'model', 64, true);
+                $from = isset($b['from']) && is_int($b['from']) ? $b['from'] : null;
+                $to = isset($b['to']) && is_int($b['to']) ? $b['to'] : null;
+                if ($from === null || $to === null) throw new InvalidArgumentException('from/to must be integers');
+                if ($to < 0 || $to > 100000) throw new InvalidArgumentException('to must be between 0 and 100000');
+                if ($from === $to) throw new InvalidArgumentException('from and to must differ');
+                $dryRun = !empty($b['dry_run']);
+            } catch (InvalidArgumentException $e) {
+                $this->fail(422, 'validation', $e->getMessage());
+            }
+
+            $this->rw = $this->newPdo();
+            $this->rw->exec("SET SESSION sql_mode = 'NO_ZERO_IN_DATE,NO_ENGINE_SUBSTITUTION'");
+            $cur = $this->rwAll("SELECT product_id, model, quantity FROM `" . $this->p . "product` WHERE product_id = ?", array($pid));
+            if (!$cur) $this->fail(404, 'not_found', 'Product not found.');
+            if ((string)$cur[0]['model'] !== $model) $this->fail(409, 'model_mismatch', 'The product model does not match.');
+            $now = (int)$cur[0]['quantity'];
+            if ($now !== $from) {
+                $this->send(409, array('ok' => false, 'error' => array('code' => 'quantity_changed', 'message' => 'The quantity is now ' . $now . '.'), 'current_quantity' => $now));
+            }
+            if ($dryRun) return array('dry_run' => true, 'product_id' => $pid, 'from' => $from, 'to' => $to);
+
+            $st = $this->rw->prepare(
+                "UPDATE `" . $this->p . "product` SET quantity = ?, date_modified = NOW()
+                 WHERE product_id = ? AND model = ? AND quantity = ? LIMIT 1"
+            );
+            $st->execute(array($to, $pid, $model, $from));
+            if ($st->rowCount() !== 1) $this->fail(409, 'quantity_changed', 'The quantity changed in the meantime.');
+
+            if ($this->cache) {
+                try {
+                    $this->cache->delete('product');
+                } catch (Exception $e) {
+                }
+            }
+            return array('dry_run' => false, 'product_id' => $pid, 'from' => $from, 'to' => $to);
+        }
+
         // ================================================================ create-product (INSERT-only)
 
         // ================================================================ create-manufacturer (INSERT-only)
@@ -770,7 +830,10 @@ if (!class_exists('CartflowBridgeRuntime')) {
             if (!isset($_SERVER['REQUEST_METHOD']) || $_SERVER['REQUEST_METHOD'] !== 'POST') {
                 $this->fail(405, 'method_not_allowed', 'Use POST.');
             }
-            $b = json_decode((string)file_get_contents('php://input', false, null, 0, 16384), true);
+            // The body may carry the logo (base64, max 2 MB binary) → same limit as set-manufacturer-image.
+            $raw = (string)file_get_contents('php://input', false, null, 0, 3000001);
+            if (strlen($raw) > 3000000) $this->fail(413, 'too_large', 'Request too large (logo max 2MB).');
+            $b = json_decode($raw, true);
             if (!is_array($b)) $this->fail(400, 'bad_request', 'Invalid JSON.');
             try {
                 $name = self::str($b, 'name', 64, true);

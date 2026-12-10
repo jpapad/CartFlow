@@ -122,6 +122,13 @@ export function SupplierEditor({
               : "Μπαίνει σε όλα τα προϊόντα αυτού του προμηθευτή."}
           </p>
           {err("manufacturerId")}
+          {p.manufacturerSource === "title" && (
+            <AliasList
+              aliases={p.manufacturerAliases}
+              manufacturers={reference?.manufacturers ?? []}
+              onChange={(a) => set("manufacturerAliases", a)}
+            />
+          )}
         </div>
         <div>
           <label className="label">Υποφάκελος εικόνων</label>
@@ -214,6 +221,19 @@ export function SupplierEditor({
           />
           {err("titleSuffix")}
         </div>
+        <div>
+          <label className="label">Αρχική ποσότητα νέων προϊόντων</label>
+          <input
+            className="input"
+            type="number"
+            min={0}
+            max={100000}
+            value={p.defaultQuantity ?? 10}
+            onChange={(e) => set("defaultQuantity", Math.max(0, Math.floor(Number(e.target.value) || 0)))}
+          />
+          <span className="muted text-xs">Με 0 το e-shop τα δείχνει «Εκτός αποθέματος».</span>
+          {err("defaultQuantity")}
+        </div>
         <div className="md:col-span-2 grid gap-3 rounded-xl border border-[var(--border)] p-4 sm:grid-cols-2">
           <div className="text-sm font-semibold sm:col-span-2">Ανάγνωση καταλόγου & κωδικοί</div>
           <label>
@@ -270,6 +290,64 @@ export function SupplierEditor({
           </button>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Catalogue word → existing manufacturer (e.g. «TW» → TAIWAN). Saved with the profile. */
+function AliasList({
+  aliases,
+  manufacturers,
+  onChange,
+}: {
+  aliases: SupplierProfile["manufacturerAliases"];
+  manufacturers: Option[];
+  onChange: (a: SupplierProfile["manufacturerAliases"]) => void;
+}) {
+  const [word, setWord] = useState("");
+  const [mid, setMid] = useState<number | null>(null);
+  const label = (id: number) => manufacturers.find((m) => m.id === id)?.label ?? `#${id} (δεν υπάρχει στο cache)`;
+  return (
+    <div className="mt-3">
+      <label className="label">Αντιστοιχίσεις λέξεων καταλόγου</label>
+      {aliases.length > 0 && (
+        <ul className="mb-2 space-y-1 text-sm">
+          {aliases.map((a, i) => (
+            <li key={`${a.word}-${i}`} className="flex items-center gap-2">
+              <span className="font-mono">{a.word}</span> → <b>{label(a.manufacturerId)}</b>
+              <button type="button" className="muted text-xs underline" onClick={() => onChange(aliases.filter((_, j) => j !== i))}>
+                αφαίρεση
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex items-center gap-2">
+        <input className="input h-8 w-24 font-mono text-xs" placeholder="π.χ. TW" value={word} maxLength={40} onChange={(e) => setWord(e.target.value)} />
+        <span>→</span>
+        <select className="input h-8 text-xs" value={mid ?? ""} onChange={(e) => setMid(e.target.value ? Number(e.target.value) : null)}>
+          <option value="">— κατασκευαστής —</option>
+          {manufacturers.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.label}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className="btn h-8 text-xs"
+          disabled={!word.trim() || mid == null}
+          onClick={() => {
+            const w = word.trim();
+            onChange([...aliases.filter((a) => a.word.toUpperCase() !== w.toUpperCase()), { word: w, manufacturerId: mid! }]);
+            setWord("");
+            setMid(null);
+          }}
+        >
+          Προσθήκη
+        </button>
+      </div>
+      <p className="muted mt-1 text-xs">Όταν ο κατάλογος γράφει συντομογραφία (π.χ. TW) για κατασκευαστή που υπάρχει ήδη. Μετά πάτα Αποθήκευση.</p>
     </div>
   );
 }

@@ -71,6 +71,7 @@ export const pingSchema = z.object({
   allow_create: z.boolean().optional(),
   allow_price_update: z.boolean().optional(),
   allow_activate: z.boolean().optional(),
+  allow_stock: z.boolean().optional(),
   image_dir_writable: z.boolean().nullable().optional(),
 });
 
@@ -118,6 +119,8 @@ export const setStatusSchema = z.object({
   to: z.number(),
 });
 export type SetStatusResult = z.infer<typeof setStatusSchema>;
+export const setQuantitySchema = setStatusSchema;
+export type SetQuantityResult = SetStatusResult;
 
 export const updatePriceSchema = z.object({
   dry_run: z.boolean(),

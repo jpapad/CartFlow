@@ -1,9 +1,10 @@
-# CartFlow — γέφυρα OpenCart 3.0.3.6 (v2.6)
+# CartFlow — γέφυρα OpenCart 3.0.3.6 (v2.7)
 
 Δύο εκδόσεις του ίδιου αρχείου, ανάλογα με το πώς φτιάχνεις το zip:
 - **read-only** (προεπιλογή): μόνο `SELECT`.
 - **`--allow-create`**: επιπλέον το `create-product`, που **μόνο προσθέτει νέα προϊόντα** (πάντα `status = 0`), το `create-manufacturer`, που **μόνο προσθέτει νέο κατασκευαστή** (προαιρετικά με λογότυπο), και το `set-manufacturer-image`, που αλλάζει **μόνο το λογότυπο** υπάρχοντος κατασκευαστή (εγκεκριμένη εξαίρεση).
 - **`--allow-activate`**: επιπλέον το `set-status`, που **ενεργοποιεί** (ή απενεργοποιεί για αναίρεση) προϊόντα που δημιούργησε το CartFlow — αλλάζει μόνο τη στήλη `status`.
+- **`--allow-stock`**: επιπλέον το `set-quantity`, που αλλάζει **μόνο την ποσότητα** προϊόντων που δημιούργησε το CartFlow, και μόνο αν η τρέχουσα ποσότητα είναι η αναμενόμενη.
 - **`--allow-price-update`**: επιπλέον το `update-price`, που αλλάζει **μόνο την τιμή** ενός υπάρχοντος προϊόντος, μετά από επιβεβαίωση στην εφαρμογή.
 
 Από την v2.2 το `check-skus` δέχεται `prefix_match: true`: βρίσκει τον κωδικό καταλόγου και με αριθμητικό πρόθεμα τιμολογίου (`TTG02` → `501-TTG02`) και επιστρέφει ποιο πρόθεμα χρησιμοποιεί κάθε οικογένεια κωδικών (`prefix_hints`, π.χ. TTG → 501). Το `create-product` με `catalog_code` αρνείται (409) αν ο ίδιος κωδικός καταλόγου υπάρχει με **οποιοδήποτε** πρόθεμα, και δέχεται model μόνο της μορφής `κωδικός` ή `πρόθεμα-κωδικός`.
@@ -65,6 +66,11 @@ URL: `https://to-eshop.gr/index.php?route=extension/cartflow_bridge/api&action=.
 Σώμα `{product_id, model, from, to, dry_run}` με `from`/`to` 0 ή 1. Ελέγχει ότι το `model` ταιριάζει και ότι η τρέχουσα κατάσταση είναι `from` (αλλιώς 409 `status_changed` με `current_status`). Εκτελεί μόνο
 `UPDATE product SET status=?, date_modified=NOW() WHERE product_id=? AND model=? AND status=? LIMIT 1` και καθαρίζει την cache προϊόντων. Το CartFlow το καλεί **μόνο** για προϊόντα που έχει δημιουργήσει το ίδιο, με επιβεβαίωση και αναίρεση.
 
+## set-quantity (μόνο με `--allow-stock`, από v2.7)
+
+Σώμα `{product_id, model, from, to, dry_run}` (ακέραιοι, `to` 0–100000). Ελέγχει ότι το `model` ταιριάζει και ότι η τρέχουσα ποσότητα είναι `from` — αλλιώς 409 `quantity_changed` με `current_quantity` (π.χ. έγινε πώληση στο μεταξύ). Εκτελεί μόνο
+`UPDATE product SET quantity=?, date_modified=NOW() WHERE product_id=? AND model=? AND quantity=? LIMIT 1`. Το CartFlow το καλεί **μόνο** για προϊόντα που έχει δημιουργήσει το ίδιο, με επιβεβαίωση και αναίρεση.
+
 ## Εγκατάσταση
 1. Στον υπολογιστή σου:
    ```bash
@@ -95,6 +101,7 @@ Admin → Extensions → Installer → στο ιστορικό, **Uninstall** σ
 | `create-product` | POST (μόνο `--allow-create`) | νέο `product_id`, αρχεία εικόνων, SEO keywords · με `dry_run:true` μόνο έλεγχοι |
 | `create-manufacturer` | POST (μόνο `--allow-create`) | νέο `manufacturer_id` (+ λογότυπο) · 409 + υπάρχον `manufacturer_id` αν υπάρχει ήδη |
 | `set-manufacturer-image` | POST (μόνο `--allow-create`) | αλλάζει μόνο το λογότυπο ενός κατασκευαστή, υπό συνθήκη · `old_image`/`new_image` για αναίρεση |
+| `set-quantity` | POST (μόνο `--allow-stock`) | `{product_id, model, from, to}` → αλλάζει μόνο την `quantity` · με `dry_run:true` μόνο έλεγχοι |
 | `set-status` | POST (μόνο `--allow-activate`) | `{product_id, model, from, to}` → αλλάζει μόνο το `status` · με `dry_run:true` μόνο έλεγχοι |
 | `update-price` | POST (μόνο `--allow-price-update`) | `{product_id, model, expected_price, new_price}` → παλιά/νέα τιμή · με `dry_run:true` μόνο έλεγχοι |
 

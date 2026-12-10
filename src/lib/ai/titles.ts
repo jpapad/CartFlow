@@ -24,8 +24,8 @@ const SYSTEM = `Διορθώνεις τίτλους προϊόντων ελλη�
 export type TitleFix = { id: number; before: string; after: string; note: string | null };
 
 /** `items`: current titles. Returns the proposed titles (nothing is saved here). */
-export async function fixTitles(items: { id: number; title: string; suffix: string }[]): Promise<TitleFix[]> {
-  const base = new Map(items.map((i) => [i.id, baseTitle(i.title, i.suffix)]));
+export async function fixTitles(items: { id: number; title: string; suffix: string; drop?: string[] }[]): Promise<TitleFix[]> {
+  const base = new Map(items.map((i) => [i.id, baseTitle(i.title, i.suffix, i.drop)]));
   const out: TitleFix[] = [];
   const greek = items.filter((i) => /[Ͱ-Ͽ]/.test(base.get(i.id)!));
   // Titles without Greek letters only need case/suffix → no AI.

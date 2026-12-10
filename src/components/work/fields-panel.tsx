@@ -1,11 +1,11 @@
 "use client";
 
 import { useMemo, useState, useSyncExternalStore, useTransition } from "react";
-import { createManufacturerAction, generateAiAction, resetFieldsAction, saveFieldsAction } from "@/app/actions/work";
+import { addManufacturerAliasAction, createManufacturerAction, generateAiAction, resetFieldsAction, saveFieldsAction } from "@/app/actions/work";
 import { Badge, Notice } from "@/components/ui";
 import { LogoPicker } from "@/components/manufacturers/logo-picker";
 import type { LogoCandidate } from "@/lib/manufacturers/logo";
-import type { ManufacturerHint } from "@/lib/suppliers/manufacturer";
+import { nameKey, type ManufacturerHint } from "@/lib/suppliers/manufacturer";
 import type { AiResult, ProductFieldsDraft } from "@/lib/work/types";
 
 type Option = { id: number; label: string };
@@ -256,6 +256,7 @@ export function FieldsPanel({
             disabled={dis}
             aiAvailable={aiConfigured}
             context={catalogueTitle}
+            manufacturers={reference.manufacturers}
             onUse={(id) => set("manufacturer_id", id)}
           />
         </div>
@@ -385,9 +386,11 @@ function ManufacturerHintRow({
   onUse,
   aiAvailable,
   context,
+  manufacturers,
 }: {
   aiAvailable: boolean;
   context: string;
+  manufacturers: Option[];
   itemId: number;
   hint: ManufacturerHint | null;
   current: number | null;
@@ -396,16 +399,19 @@ function ManufacturerHintRow({
 }) {
   const [name, setName] = useState(hint?.kind === "new" ? hint.name : "");
   const [pending, start] = useTransition();
-  const [msg, setMsg] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ tone: "ok" | "error" | "warn"; text: string } | null>(null);
   const [logo, setLogo] = useState<LogoCandidate | null>(null);
   const [showLogo, setShowLogo] = useState(false);
+  const [aliasId, setAliasId] = useState<number | null>(null);
   if (!hint) return null;
 
   if (hint.kind === "existing") {
     return (
       <p className="mt-1 text-xs">
         {current === hint.id ? (
-          <span className="muted">✓ Από τον τίτλο («{hint.word}»)</span>
+          <span className="muted">
+            ✓ Από τον τίτλο («{hint.word}»{nameKey(hint.word) !== nameKey(hint.name) ? ` = ${hint.name}` : ""})
+          </span>
         ) : (
           <>
             <span className="muted">Στον τίτλο βρέθηκε: </span>
@@ -427,11 +433,29 @@ function ManufacturerHintRow({
       const r = await createManufacturerAction(itemId, n, logo?.id);
       if (!r.ok) return setMsg({ tone: "error", text: r.error });
       onUse(r.data.id);
+      if (r.data.logoError)
+        return setMsg({
+          tone: "warn",
+          text: `Δημιουργήθηκε ο «${r.data.name}» (#${r.data.id}) και μπήκε στο προϊόν (πάτα Αποθήκευση), αλλά το λογότυπο δεν μπήκε: ${r.data.logoError}. Βάλ' το από τη σελίδα Κατασκευαστές.`,
+        });
       setMsg({
         tone: "ok",
         text: r.data.created
           ? `Δημιουργήθηκε ο «${r.data.name}» (#${r.data.id}) και μπήκε στο προϊόν — πάτα Αποθήκευση.`
           : `Υπήρχε ήδη ως «${r.data.name}» (#${r.data.id}) — μπήκε στο προϊόν, πάτα Αποθήκευση.`,
+      });
+    });
+
+  const alias = () =>
+    start(async () => {
+      if (aliasId == null) return;
+      setMsg(null);
+      const r = await addManufacturerAliasAction(itemId, hint.word, aliasId);
+      if (!r.ok) return setMsg({ tone: "error", text: r.error });
+      onUse(r.data.id);
+      setMsg({
+        tone: "ok",
+        text: `Από εδώ και πέρα «${hint.word}» = ${r.data.name} για όλα τα προϊόντα αυτού του προμηθευτή. Μπήκε στο προϊόν — πάτα Αποθήκευση.`,
       });
     });
 
@@ -451,12 +475,31 @@ function ManufacturerHintRow({
           </button>
         )}
       </div>
+      <div className="mt-2 flex items-center gap-2">
+        <span className="muted">ή είναι υπάρχων:</span>
+        <select
+          className="input h-8 w-48 text-xs"
+          value={aliasId ?? ""}
+          disabled={disabled || pending}
+          onChange={(e) => setAliasId(e.target.value ? Number(e.target.value) : null)}
+        >
+          <option value="">— διάλεξε —</option>
+          {manufacturers.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.label}
+            </option>
+          ))}
+        </select>
+        <button className="btn h-8 text-xs" disabled={disabled || pending || aliasId == null} onClick={alias}>
+          Αντιστοίχιση «{hint.word}»
+        </button>
+      </div>
       {showLogo && (
         <div className="mt-2 rounded-md bg-white/60 p-2">
           <LogoPicker name={name.trim() || hint.name} context={context} aiAvailable={aiAvailable} selected={logo} onSelect={setLogo} disabled={disabled || pending} />
         </div>
       )}
-      {msg && <div className={`mt-1 ${msg.tone === "error" ? "text-red-600" : "text-emerald-700"}`}>{msg.text}</div>}
+      {msg && <div className={`mt-1 ${msg.tone === "error" ? "text-red-600" : msg.tone === "warn" ? "text-amber-700" : "text-emerald-700"}`}>{msg.text}</div>}
     </div>
   );
 }
@@ -616,3 +659,4 @@ function AiSuggestions({
     </div>
   );
 }
+

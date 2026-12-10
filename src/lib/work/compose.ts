@@ -48,7 +48,7 @@ export function defaultLanguageId(ref: ReferenceData): number {
 export function manufacturerHint(item: ScanItem, profile: SupplierProfile, ref: ReferenceData | null): ManufacturerHint | null {
   if (profile.manufacturerSource !== "title") return null;
   const options = (ref?.manufacturers ?? []).map((m) => ({ id: m.manufacturer_id, label: m.name }));
-  return detectManufacturer(item.title, options);
+  return detectManufacturer(item.title, options, profile.manufacturerAliases);
 }
 
 /**
@@ -62,13 +62,24 @@ export function titleSuffixFor(item: ScanItem, profile: SupplierProfile, ref: Re
   return name ? name.trim().toLocaleUpperCase("en") : "";
 }
 
-/** Same, loading everything from the item id (null if the item/supplier is gone). */
-export function titleSuffixForItem(itemId: number): string | null {
+/** Catalogue words the supplier uses for this manufacturer (aliases, e.g. «TW» for TAIWAN): not part of the title. */
+export function titleDropWords(profile: SupplierProfile, manufacturerId: number | null | undefined): string[] {
+  return manufacturerId ? profile.manufacturerAliases.filter((a) => a.manufacturerId === manufacturerId).map((a) => a.word) : [];
+}
+
+/** Suffix + alias words to drop, loading everything from the item id (null if the item/supplier is gone). */
+export function titleRuleForItem(itemId: number): { suffix: string; drop: string[] } | null {
   const item = getItem(itemId);
   const supplier = item ? getSupplier(getScan(item.scanId)?.supplierId ?? "") : null;
   if (!item || !supplier) return null;
   const ref = getCachedReference()?.data ?? null;
-  return titleSuffixFor(item, supplier.profile, ref, getWork(itemId).fields.manufacturer_id ?? null);
+  const mid = getWork(itemId).fields.manufacturer_id ?? null;
+  return { suffix: titleSuffixFor(item, supplier.profile, ref, mid), drop: titleDropWords(supplier.profile, mid) };
+}
+
+/** Same, suffix only. */
+export function titleSuffixForItem(itemId: number): string | null {
+  return titleRuleForItem(itemId)?.suffix ?? null;
 }
 
 /** Initial draft from catalogue + supplier profile (no AI). */
@@ -116,7 +127,9 @@ export function initialFields(item: ScanItem, profile: SupplierProfile, ref: Ref
     const h = manufacturerHint(item, profile, ref);
     return h?.kind === "existing" ? h.id : profile.manufacturerId;
   })();
-  const name = item.title.trim() ? baseTitle(item.title, titleSuffixFor(item, profile, ref, manufacturerId)) : "";
+  const name = item.title.trim()
+    ? baseTitle(item.title, titleSuffixFor(item, profile, ref, manufacturerId), titleDropWords(profile, manufacturerId))
+    : "";
   return {
     name: name || undefined,
     description: "",
@@ -130,7 +143,7 @@ export function initialFields(item: ScanItem, profile: SupplierProfile, ref: Ref
     tax_class_id: profile.defaultTaxClassId,
     stock_status_id: profile.defaultStockStatusId,
     price: net == null ? undefined : Math.round(net * 10000) / 10000,
-    quantity: 0,
+    quantity: profile.defaultQuantity ?? 10,
   };
 }
 

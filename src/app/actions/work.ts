@@ -6,16 +6,16 @@ import { AiError, enrichProduct } from "@/lib/ai/enrich";
 import { imageOptionsSchema } from "@/lib/images/pipeline-types";
 import { addImage, approvedJpegs, deleteImage, getImage, MAX_IMAGE_BYTES, moveImage, reprocessImage, setApproved } from "@/lib/images/store";
 import { safeFetch } from "@/lib/net/safe-fetch";
-import { BridgeError, createManufacturer } from "@/lib/opencart/client";
+import { BridgeError, createManufacturer, setManufacturerImage } from "@/lib/opencart/client";
 import { getCachedReference, refreshReference } from "@/lib/opencart/reference-cache";
 import { readCandidate } from "@/lib/manufacturers/logo";
 import { nameKey } from "@/lib/suppliers/manufacturer";
 import { getItem, getScan } from "@/lib/scans/repository";
-import { getSupplier } from "@/lib/suppliers/repository";
+import { getSupplier, saveSupplier } from "@/lib/suppliers/repository";
 import { fetchProductPage, searchSupplier } from "@/lib/suppliers/scrape";
 import { supplierJar } from "@/lib/suppliers/session";
 import { applyTransform } from "@/lib/suppliers/transform";
-import { AI_FIELDS, applyAi, buildPayload, defaultLanguageId, initialFields, supplierPriceHint, titleSuffixFor, titleSuffixForItem, type InsertPreview } from "@/lib/work/compose";
+import { AI_FIELDS, applyAi, buildPayload, defaultLanguageId, initialFields, supplierPriceHint, titleDropWords, titleRuleForItem, titleSuffixFor, type InsertPreview } from "@/lib/work/compose";
 import {
   assertEditable,
   getWork,
@@ -28,8 +28,9 @@ import {
 } from "@/lib/work/repository";
 import { sendItem, type SendOutcome } from "@/lib/work/send";
 import { activateItems, undoActivation, type ActivationOutcome } from "@/lib/work/activation";
+import { setQuantities, undoQuantity, type QuantityOutcome } from "@/lib/work/stock";
 import { fixTitles, type TitleFix } from "@/lib/ai/titles";
-import { baseTitle, needsTitleFix, sameLetters } from "@/lib/work/title";
+import { baseTitle, dropTrailing, needsTitleFix, sameLetters } from "@/lib/work/title";
 import type { AiResult, ProductFieldsDraft } from "@/lib/work/types";
 import type { ActionResult } from "./opencart";
 
@@ -181,7 +182,8 @@ export async function generateAiAction(itemId: number) {
     try {
       const { result, model, fallbackUsed } = await enrichProduct({
         code: item.code,
-        catalogueTitle: item.title,
+        // without the supplier's abbreviation of the manufacturer («… TW» → TAIWAN is the suffix)
+        catalogueTitle: dropTrailing(item.title, titleDropWords(profile, work.fields.manufacturer_id ?? null)),
         cataloguePrice: item.priceRaw,
         catalogueContext: item.context,
         supplierName: profile.name,
@@ -267,9 +269,12 @@ export async function createManufacturerAction(itemId: number, rawName: string, 
     // 2) create (the bridge refuses duplicates inside its lock)
     let id: number;
     let created = true;
+    let logoError: string | null = null;
+    const logoPng = logoId ? await readCandidate(logoId) : undefined;
     try {
-      const logoPng = logoId ? await readCandidate(logoId) : undefined;
-      const r = await createManufacturer(name, { logoPng });
+      // The logo goes in a second, separate call: a logo inside create-manufacturer was cut off by
+      // bridges ≤ 2.7.0 (16 KB body limit → "Invalid JSON"); set-manufacturer-image takes up to 2 MB.
+      const r = await createManufacturer(name);
       if (!r.manufacturer_id) throw new BridgeError("bad_response", "Η γέφυρα δεν επέστρεψε manufacturer_id.");
       id = r.manufacturer_id;
     } catch (e) {
@@ -280,10 +285,38 @@ export async function createManufacturerAction(itemId: number, rawName: string, 
         throw new Error("Η γέφυρα στο e-shop είναι παλιά έκδοση — ανέβασε το νέο zip (v2.3) για δημιουργία κατασκευαστή.");
       } else throw e;
     }
-    // 3) the new manufacturer must appear in the lists right away
+    // 3) logo of a manufacturer we just created (it has no image yet → expected "")
+    if (created && logoPng) {
+      try {
+        await setManufacturerImage({ manufacturerId: id, name, expectedImage: "", logoPng });
+      } catch (e) {
+        logoError = e instanceof Error ? e.message : String(e);
+      }
+    }
+    // 4) the new manufacturer must appear in the lists right away
     await refreshReference();
     refresh();
-    return { id, name, created };
+    return { id, name, created, logoError };
+  });
+}
+
+/**
+ * Remembers (locally, in the supplier profile — nothing is written to the shop) that a catalogue word
+ * means an EXISTING shop manufacturer, e.g. Eleftheriou «TW» → TAIWAN. Applies to all of this supplier's items.
+ */
+export async function addManufacturerAliasAction(itemId: number, rawWord: string, manufacturerId: number) {
+  return guard(() => {
+    const { profile } = ctx(itemId);
+    const word = z.string().trim().min(1).max(40).parse(rawWord);
+    const mid = z.number().int().positive().parse(manufacturerId);
+    const m = getCachedReference()?.data.manufacturers.find((x) => x.manufacturer_id === mid);
+    if (!m) throw new Error("Ο κατασκευαστής δεν βρέθηκε στη λίστα του e-shop — πάτα «Ανανέωση λιστών».");
+    const key = nameKey(word);
+    if (!key) throw new Error("Η λέξη πρέπει να έχει γράμματα ή αριθμούς.");
+    const aliases = [...profile.manufacturerAliases.filter((a) => nameKey(a.word) !== key), { word, manufacturerId: mid }];
+    saveSupplier({ ...profile, manufacturerAliases: aliases }, "update");
+    refresh();
+    return { id: mid, name: m.name };
   });
 }
 
@@ -348,14 +381,14 @@ export async function undoActivationAction(changeId: number): Promise<ActionResu
 
 /** Titles of not-yet-sent items that break the shop convention (nothing is saved). */
 function titleTargets(itemIds: number[]) {
-  const out: { id: number; title: string; suffix: string }[] = [];
+  const out: { id: number; title: string; suffix: string; drop: string[] }[] = [];
   for (const id of itemIds) {
     const item = getItem(id);
     const work = getWork(id);
     const name = typeof work.fields.name === "string" ? work.fields.name : "";
     if (!item || !name || work.sendStatus === "sent" || work.sendStatus === "sending") continue;
-    const suffix = titleSuffixForItem(id) ?? "";
-    if (needsTitleFix(name, suffix)) out.push({ id, title: name, suffix });
+    const rule = titleRuleForItem(id) ?? { suffix: "", drop: [] };
+    if (needsTitleFix(name, rule.suffix)) out.push({ id, title: name, ...rule });
   }
   return out;
 }
@@ -376,7 +409,7 @@ export async function applyTitleFixesAction(fixes: { id: number; after: string }
     for (const f of list) {
       const t = titleTargets([f.id])[0];
       // Only case / accents / suffix format may change — never the words themselves.
-      if (!t || !sameLetters(f.after, baseTitle(t.title, t.suffix))) continue;
+      if (!t || !sameLetters(f.after, baseTitle(t.title, t.suffix, t.drop))) continue;
       const work = getWork(f.id);
       const metaWasTitle = work.fields.meta_title === work.fields.name;
       saveFields(f.id, { ...work.fields, name: f.after, ...(metaWasTitle ? { meta_title: f.after } : {}) });
@@ -385,5 +418,23 @@ export async function applyTitleFixesAction(fixes: { id: number; after: string }
     }
     refresh();
     return n;
+  });
+}
+
+/** Sets the stock quantity of products CartFlow created (quantity column only, conditional, logged for undo). */
+export async function setQuantitiesAction(itemIds: number[], quantity: number): Promise<ActionResult<QuantityOutcome[]>> {
+  return guard(async () => {
+    const out = await setQuantities([...new Set(itemIdsSchema.parse(itemIds))], z.number().int().min(0).max(100000).parse(quantity));
+    refresh();
+    return out;
+  });
+}
+
+/** Reverts one quantity change, only if the shop still has the quantity CartFlow set. */
+export async function undoQuantityAction(changeId: number): Promise<ActionResult<QuantityOutcome>> {
+  return guard(async () => {
+    const out = await undoQuantity(z.number().int().positive().parse(changeId));
+    refresh();
+    return out;
   });
 }

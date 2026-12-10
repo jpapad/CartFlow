@@ -67,6 +67,11 @@ export const supplierProfileSchema = z.object({
    * last word as a NEW one to create on request), falling back to manufacturerId when nothing is found.
    */
   manufacturerSource: z.enum(["fixed", "title"]).default("fixed"),
+  /** catalogue word → existing shop manufacturer (e.g. «TW» → TAIWAN), used with manufacturerSource "title" */
+  manufacturerAliases: z
+    .array(z.object({ word: z.string().trim().min(1).max(40), manufacturerId: z.number().int().positive() }))
+    .max(200)
+    .default([]),
   imageSubfolder: imageSubfolderSchema,
   defaultCategoryId: z.number().int().positive().nullable(),
   defaultTaxClassId: z.number().int().positive().nullable(),
@@ -99,6 +104,8 @@ export const supplierProfileSchema = z.object({
     .default({ resultLink: "", productTitle: "", productDescription: "", productImages: "", productPrice: "" }),
   /** Phase 4: word appended to every product title (Tobaki: "TOBAKI"). */
   titleSuffix: z.string().trim().max(40).default(""),
+  /** stock quantity new products start with (0 shows them as out of stock) */
+  defaultQuantity: z.number().int().min(0).max(100000).default(10),
   /**
    * How the PDF is read: "table" = price-list rows (code | model | prices), "pattern" = regex over the text.
    * pricePick: which price of a row the pricing rule uses (last column = usually retail, first = wholesale).
@@ -160,6 +167,7 @@ export function emptyProfile(): SupplierProfile {
     name: "",
     manufacturerId: null,
     manufacturerSource: "fixed",
+    manufacturerAliases: [],
     imageSubfolder: "catalog/imports/",
     defaultCategoryId: null,
     defaultTaxClassId: null,
@@ -172,6 +180,7 @@ export function emptyProfile(): SupplierProfile {
     notes: "",
     scrape: { resultLink: "", productTitle: "", productDescription: "", productImages: "", productPrice: "" },
     titleSuffix: "",
+    defaultQuantity: 10,
     detectMode: "table",
     pricePick: "last",
     ocCodePrefix: false,

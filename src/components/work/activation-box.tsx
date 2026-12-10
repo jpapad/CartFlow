@@ -3,15 +3,17 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { activateItemsAction, undoActivationAction } from "@/app/actions/work";
+import { activateItemsAction, setQuantitiesAction, undoActivationAction, undoQuantityAction } from "@/app/actions/work";
 import { Badge, Notice } from "@/components/ui";
 import type { QueueRow } from "@/lib/work/repository";
+import { BulkDialog, type StepResult } from "./bulk-dialog";
 
 type Log = { code: string; ok: boolean; text: string };
+type Dialog = { kind: "activate"; rows: QueueRow[] } | { kind: "quantity"; rows: QueueRow[]; to: number };
 
 /**
- * Per catalogue: products CartFlow already created (they go in disabled).
- * Lets the user enable them in bulk — only these products, only the status field — with undo.
+ * Per catalogue: products CartFlow already created. Enable them and set their stock quantity in
+ * bulk — only these products, only the status / quantity column — each change with undo.
  */
 export function ActivationBox({ rows }: { rows: QueueRow[] }) {
   const router = useRouter();
@@ -22,12 +24,17 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
   const [busy, setBusy] = useState(false);
   const [log, setLog] = useState<Log[]>([]);
   const [showActive, setShowActive] = useState(false);
+  const [qty, setQty] = useState(10);
+  const [dialog, setDialog] = useState<Dialog | null>(null);
 
   if (sent.length === 0) return null;
 
-  const chosen = inactive.filter((r) => picked.has(r.itemId));
-  const allOn = inactive.length > 0 && chosen.length === inactive.length;
-  const codeOf = (id: number) => sent.find((r) => r.itemId === id)?.code ?? `#${id}`;
+  const activeOpen = showActive || inactive.length === 0;
+  const visible = activeOpen ? sent : inactive;
+  const chosen = visible.filter((r) => picked.has(r.itemId));
+  const chosenInactive = chosen.filter((r) => !r.ocActive);
+  const allOn = visible.length > 0 && chosen.length === visible.length;
+  const zeroQty = sent.filter((r) => (r.ocQuantity ?? 0) <= 0).length;
 
   const toggle = (id: number) =>
     setPicked((s) => {
@@ -37,73 +44,75 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
       return n;
     });
 
-  const activate = async () => {
-    if (chosen.length === 0) return;
-    if (
-      !confirm(
-        `Θα ενεργοποιηθούν ${chosen.length} προϊόντα στο e-shop (θα φαίνονται στους πελάτες).\n\n` +
-          "Αλλάζει μόνο η «Κατάσταση» (0 → 1) και μόνο σε προϊόντα που δημιούργησε το CartFlow. Υπάρχει αναίρεση.\n\nΣυνέχεια;",
-      )
-    )
-      return;
+  const undo = async (r: QueueRow, what: "status" | "quantity") => {
+    const id = what === "status" ? r.activationUndoId : r.quantityUndoId;
+    if (!id) return;
+    const q = what === "status" ? `το ${r.code} θα γίνει ξανά ανενεργό στο e-shop` : `η ποσότητα του ${r.code} θα επιστρέψει στην προηγούμενη`;
+    if (!confirm(`Αναίρεση: ${q};`)) return;
     setBusy(true);
-    setLog([]);
-    const res = await activateItemsAction(chosen.map((r) => r.itemId));
-    if (!res.ok) setLog([{ code: "—", ok: false, text: res.error }]);
-    else
-      setLog(
-        res.data.map((o) => ({ code: codeOf(o.itemId), ok: o.ok, text: o.message ?? (o.ok ? "Ενεργοποιήθηκε" : "Απέτυχε") })),
-      );
-    setPicked(new Set());
-    setBusy(false);
-    router.refresh();
-  };
-
-  const undo = async (r: QueueRow) => {
-    if (!r.activationUndoId) return;
-    if (!confirm(`Αναίρεση: το ${r.code} θα γίνει ξανά ανενεργό στο e-shop;`)) return;
-    setBusy(true);
-    const res = await undoActivationAction(r.activationUndoId);
+    const res = what === "status" ? await undoActivationAction(id) : await undoQuantityAction(id);
     setLog([
       !res.ok
         ? { code: r.code, ok: false, text: res.error }
-        : { code: r.code, ok: res.data.ok, text: res.data.ok ? "Έγινε ξανά ανενεργό" : (res.data.message ?? "Απέτυχε") },
+        : {
+            code: r.code,
+            ok: res.data.ok,
+            text: res.data.ok ? (what === "status" ? "Έγινε ξανά ανενεργό" : (res.data.message ?? "Αναιρέθηκε")) : (res.data.message ?? "Απέτυχε"),
+          },
     ]);
     setBusy(false);
     router.refresh();
   };
 
-  const row = (r: QueueRow, kind: "inactive" | "active") => (
+  const runActivate = async (itemId: number): Promise<StepResult> => {
+    const res = await activateItemsAction([itemId]);
+    if (!res.ok) return { ok: false, text: res.error, fatal: true };
+    const o = res.data[0];
+    return { ok: !!o?.ok, text: o?.message ?? (o?.ok ? "Ενεργοποιήθηκε" : "Απέτυχε"), fatal: o?.fatal };
+  };
+  const runQuantity = (to: number) => async (itemId: number): Promise<StepResult> => {
+    const res = await setQuantitiesAction([itemId], to);
+    if (!res.ok) return { ok: false, text: res.error, fatal: true };
+    const o = res.data[0];
+    return { ok: !!o?.ok, text: o?.message ?? (o?.ok ? "OK" : "Απέτυχε"), fatal: o?.fatal };
+  };
+
+  const row = (r: QueueRow) => (
     <li key={r.itemId} className="flex items-center gap-3 px-5 py-2">
-      {kind === "inactive" ? (
-        <input
-          type="checkbox"
-          aria-label={`Επιλογή ${r.code}`}
-          checked={picked.has(r.itemId)}
-          onChange={() => toggle(r.itemId)}
-          disabled={busy}
-        />
-      ) : (
-        <span className="w-[13px]" />
-      )}
+      <input
+        type="checkbox"
+        aria-label={`Επιλογή ${r.code}`}
+        checked={picked.has(r.itemId)}
+        onChange={() => toggle(r.itemId)}
+        disabled={busy}
+      />
       <span className="w-32 shrink-0 truncate font-mono text-sm font-medium">{r.code}</span>
       <Link href={`/work/${r.itemId}`} className="min-w-0 flex-1 truncate text-sm hover:underline">
-        {r.title || <span className="muted">—</span>}
+        {r.name || r.title || <span className="muted">—</span>}
       </Link>
       <span className="muted shrink-0 text-xs tabular-nums">#{r.ocProductId}</span>
-      {kind === "inactive" ? (
-        <Badge dot>ανενεργό</Badge>
+      <span
+        className={`shrink-0 text-xs tabular-nums ${(r.ocQuantity ?? 0) <= 0 ? "font-semibold text-red-600" : "muted"}`}
+        title={(r.ocQuantity ?? 0) <= 0 ? "Με ποσότητα 0 το e-shop το δείχνει «Εκτός αποθέματος»" : undefined}
+      >
+        ποσ. {r.ocQuantity ?? "?"}
+      </span>
+      {r.quantityUndoId && (
+        <button className="btn h-8 text-xs" disabled={busy} onClick={() => undo(r, "quantity")} title="Αναίρεση αλλαγής ποσότητας">
+          ↺ ποσ.
+        </button>
+      )}
+      {r.ocActive ? (
+        <Badge tone="ok" dot>
+          ενεργό
+        </Badge>
       ) : (
-        <>
-          <Badge tone="ok" dot>
-            ενεργό
-          </Badge>
-          {r.activationUndoId && (
-            <button className="btn h-8 text-xs" disabled={busy} onClick={() => undo(r)}>
-              Αναίρεση
-            </button>
-          )}
-        </>
+        <Badge dot>ανενεργό</Badge>
+      )}
+      {r.ocActive && r.activationUndoId && (
+        <button className="btn h-8 text-xs" disabled={busy} onClick={() => undo(r, "status")} title="Αναίρεση ενεργοποίησης">
+          Αναίρεση
+        </button>
       )}
     </li>
   );
@@ -112,28 +121,81 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
     <div className="border-t border-line">
       <div className="flex flex-wrap items-center gap-3 px-5 py-3">
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-semibold">Στάλθηκαν – ανενεργά ({inactive.length})</div>
+          <div className="text-sm font-semibold">
+            Στάλθηκαν – ανενεργά ({inactive.length})
+            {zeroQty > 0 && <span className="ml-2 text-xs font-normal text-red-600">{zeroQty} με ποσότητα 0</span>}
+          </div>
           <div className="muted text-xs">
-            Τα νέα προϊόντα μπαίνουν ανενεργά. Τσέκαρε όσα έλεγξες στο e-shop και ενεργοποίησέ τα από εδώ.
+            Τα νέα προϊόντα μπαίνουν ανενεργά. Τσέκαρε όσα έλεγξες στο e-shop και ενεργοποίησέ τα ή άλλαξε την ποσότητά τους από εδώ.
           </div>
         </div>
-        {inactive.length > 0 && (
-          <>
-            <label className="flex items-center gap-1.5 text-sm">
-              <input
-                type="checkbox"
-                checked={allOn}
-                disabled={busy}
-                onChange={() => setPicked(allOn ? new Set() : new Set(inactive.map((r) => r.itemId)))}
-              />
-              Όλα
-            </label>
-            <button className="btn-primary" disabled={busy || chosen.length === 0} onClick={activate}>
-              {busy ? "Εκτέλεση…" : `Ενεργοποίηση (${chosen.length})`}
-            </button>
-          </>
-        )}
+        <label className="flex items-center gap-1.5 text-sm">
+          <input
+            type="checkbox"
+            checked={allOn}
+            disabled={busy || visible.length === 0}
+            onChange={() => setPicked(allOn ? new Set() : new Set(visible.map((r) => r.itemId)))}
+          />
+          Όλα
+        </label>
+        <button
+          className="btn-primary"
+          disabled={busy || chosenInactive.length === 0}
+          onClick={() => setDialog({ kind: "activate", rows: chosenInactive })}
+        >
+          {`Ενεργοποίηση (${chosenInactive.length})…`}
+        </button>
+        <span className="flex items-center gap-1">
+          <input
+            className="input h-9 w-20"
+            type="number"
+            min={0}
+            max={100000}
+            aria-label="Νέα ποσότητα"
+            value={qty}
+            onChange={(e) => setQty(Math.max(0, Math.min(100000, Math.floor(Number(e.target.value) || 0))))}
+          />
+          <button
+            className="btn h-9"
+            disabled={busy || chosen.length === 0}
+            onClick={() => setDialog({ kind: "quantity", rows: chosen, to: qty })}
+          >
+            {`Ποσότητα (${chosen.length})…`}
+          </button>
+        </span>
       </div>
+      {dialog?.kind === "activate" && (
+        <BulkDialog
+          rows={dialog.rows}
+          title={`Ενεργοποίηση ${dialog.rows.length} προϊόντων`}
+          intro="Θα εμφανιστούν στους πελάτες. Αλλάζει μόνο η «Κατάσταση» (ανενεργό → ενεργό), μόνο σε προϊόντα που δημιούργησε το CartFlow. Υπάρχει αναίρεση."
+          confirmLabel={`Ενεργοποίηση ${dialog.rows.length} προϊόντων`}
+          runningLabel="Ενεργοποίηση"
+          detail={() => "ανενεργό → ενεργό"}
+          doneNote={(n) => `Τα ${n} είναι πλέον ενεργά — με «Αναίρεση» αν χρειαστεί.`}
+          runOne={runActivate}
+          onClose={() => {
+            setDialog(null);
+            setPicked(new Set());
+          }}
+        />
+      )}
+      {dialog?.kind === "quantity" && (
+        <BulkDialog
+          rows={dialog.rows}
+          title={`Ποσότητα ${dialog.to} σε ${dialog.rows.length} προϊόντα`}
+          intro="Αλλάζει μόνο η «Ποσότητα», μόνο σε προϊόντα που δημιούργησε το CartFlow, και μόνο αν στο e-shop είναι ακόμα αυτή που ξέρει το CartFlow (αν έγινε πώληση στο μεταξύ, δεν την πειράζει). Υπάρχει αναίρεση."
+          confirmLabel={`Ορισμός ποσότητας ${dialog.to}`}
+          runningLabel="Ποσότητα"
+          detail={(r) => `ποσότητα ${r.ocQuantity ?? "?"} → ${dialog.to}`}
+          doneNote={(n) => `${n} προϊόντα έχουν πλέον ποσότητα ${dialog.to} — με «↺ ποσ.» αν χρειαστεί αναίρεση.`}
+          runOne={runQuantity(dialog.to)}
+          onClose={() => {
+            setDialog(null);
+            setPicked(new Set());
+          }}
+        />
+      )}
       {log.length > 0 && (
         <div className="px-5 pb-3">
           <Notice tone={log.every((l) => l.ok) ? "ok" : "warn"}>
@@ -147,16 +209,21 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
           </Notice>
         </div>
       )}
-      {inactive.length > 0 && <ul className="divide-y divide-line border-t border-line">{inactive.map((r) => row(r, "inactive"))}</ul>}
-      {active.length > 0 && (
+      {inactive.length > 0 && <ul className="divide-y divide-line border-t border-line">{inactive.map(row)}</ul>}
+      {active.length > 0 && inactive.length > 0 && (
         <div className="border-t border-line px-5 py-2">
           <button className="muted text-xs hover:underline" onClick={() => setShowActive((v) => !v)}>
-            {showActive ? "▾" : "▸"} Ενεργά ({active.length})
+            {activeOpen ? "▾" : "▸"} Ενεργά ({active.length})
           </button>
         </div>
       )}
-      {showActive && active.length > 0 && (
-        <ul className="divide-y divide-line border-t border-line">{active.map((r) => row(r, "active"))}</ul>
+      {active.length > 0 && activeOpen && (
+        <>
+          {inactive.length === 0 && (
+            <div className="muted border-t border-line px-5 py-2 text-xs">Ενεργά ({active.length})</div>
+          )}
+          <ul className="divide-y divide-line border-t border-line">{active.map(row)}</ul>
+        </>
       )}
     </div>
   );

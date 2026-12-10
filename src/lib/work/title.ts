@@ -22,6 +22,22 @@ export function stripSuffix(name: string, suffix: string): string {
   return s.replace(new RegExp(`\\s*[-–—]?\\s*${esc(suffix.trim())}$`, "iu"), "").trim();
 }
 
+/**
+ * Also removes catalogue abbreviations of the manufacturer at the end (supplier aliases, e.g. «… TW»
+ * when the suffix is TAIWAN), so the title does not end «… TW - TAIWAN».
+ */
+export function dropTrailing(name: string, drop: string[], suffix = ""): string {
+  let s = name;
+  for (let i = 0; i < 3; i++) {
+    const before = s;
+    // whole word only: «… TW» / «… - TW», never the end of «…GTW»
+    for (const d of drop) if (d.trim()) s = s.replace(new RegExp(`(?:\\s*[-–—]\\s*|\\s+)${esc(d.trim())}$`, "iu"), "").trim();
+    if (suffix) s = stripSuffix(s, suffix);
+    if (s === before) break;
+  }
+  return s;
+}
+
 /** Puts the suffix at the end as " - SUFFIX" (exactly once). */
 export function withSuffix(name: string, suffix: string): string {
   const base = stripSuffix(name, suffix);
@@ -34,8 +50,8 @@ function lowerGreek(w: string): string {
 }
 
 /** Catalogue title → shop convention, without accents. */
-export function baseTitle(raw: string, suffix: string): string {
-  const words = stripSuffix(raw, suffix).split(" ").filter(Boolean);
+export function baseTitle(raw: string, suffix: string, drop: string[] = []): string {
+  const words = dropTrailing(stripSuffix(raw, suffix), drop, suffix).split(" ").filter(Boolean);
   let seenLetter = false;
   const out = words.map((w) => {
     const isGreek = GREEK.test(w);

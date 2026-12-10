@@ -178,6 +178,23 @@ const MIGRATIONS: string[] = [
      undone_at TEXT
    );
    CREATE INDEX idx_status_changes_item ON status_changes(item_id, id);`,
+  // v13 — quantity of products CartFlow created (approved: quantity column only), kept for undo;
+  // unsent drafts still at quantity 0 start at 10 like new ones (shop owner's request)
+  `CREATE TABLE quantity_changes (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     item_id INTEGER NOT NULL,
+     product_id INTEGER NOT NULL,
+     model TEXT NOT NULL,
+     from_qty INTEGER NOT NULL,
+     to_qty INTEGER NOT NULL,
+     status TEXT NOT NULL,            -- applied | undone | failed
+     error TEXT,
+     created_at TEXT NOT NULL,
+     undone_at TEXT
+   );
+   CREATE INDEX idx_quantity_changes_item ON quantity_changes(item_id, id);
+   UPDATE item_work SET fields_json = json_set(fields_json, '$.quantity', 10)
+     WHERE send_status IN ('none','error') AND json_extract(fields_json, '$.quantity') = 0;`,
 ];
 
 function open(): DatabaseSync {

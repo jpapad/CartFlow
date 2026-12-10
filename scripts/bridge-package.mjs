@@ -1,6 +1,6 @@
 // Builds dist/cartflow-bridge.ocmod.zip for OpenCart 3.0.3.6 Extensions > Installer.
 //
-//   npm run bridge:package -- --shop https://your-shop.gr [--allow-create] [--allow-price-update] [--allow-activate] [--allow-ip 1.2.3.4] [--no-https]
+//   npm run bridge:package -- --shop https://your-shop.gr [--allow-create] [--allow-price-update] [--allow-activate] [--allow-stock] [--allow-ip 1.2.3.4] [--no-https]
 //
 // --allow-create enables the INSERT-only create-product action (Phase 4). Without it the
 // bridge stays strictly read-only.
@@ -8,6 +8,8 @@
 // product, only if the current price still equals the one the user confirmed.
 // --allow-activate enables set-status: enables/disables ONE product (status column only), only
 // if its status is still the expected one. CartFlow uses it only for products it created itself.
+// --allow-stock enables set-quantity: sets the quantity of ONE product (quantity column only), only
+// if it still equals the expected value. CartFlow uses it only for products it created itself.
 //
 // - Generates a NEW random token, writes it (and the bridge URL) into .env.local.
 // - Bakes ONLY the SHA-256 hash of the token into the PHP file inside the zip.
@@ -30,6 +32,7 @@ const requireHttps = !args.includes("--no-https");
 const allowCreate = args.includes("--allow-create");
 const allowPrice = args.includes("--allow-price-update");
 const allowActivate = args.includes("--allow-activate");
+const allowStock = args.includes("--allow-stock");
 const shop = opt("--shop");
 
 for (const ip of allowIps) {
@@ -56,6 +59,7 @@ const php = template
   .replace("__ALLOW_CREATE__", allowCreate ? "true" : "false")
   .replace("__ALLOW_PRICE_UPDATE__", allowPrice ? "true" : "false")
   .replace("__ALLOW_ACTIVATE__", allowActivate ? "true" : "false")
+  .replace("__ALLOW_STOCK__", allowStock ? "true" : "false")
   .replace("__ALLOWED_IPS__", allowIps.map((ip) => `'${ip}'`).join(", "));
 if (/__[A-Z_]+__/.test(php.replace(/__(construct|get|set)\b/g, ""))) throw new Error("Unreplaced placeholder in template");
 
@@ -85,7 +89,7 @@ writeFileSync(envPath, env, { mode: 0o600 });
 console.log(`
 ✔ Built   ${path.relative(root, out)}
 ✔ Updated .env.local  (OPENCART_BRIDGE_TOKEN${bridgeUrl ? ", OPENCART_BRIDGE_URL" : ""})
-  Mode: ${allowCreate ? "read + create NEW products (INSERT-only, status=0)" : "read-only"}${allowPrice ? " + price changes (price column only, confirmed)" : ""}${allowActivate ? " + activate products created by CartFlow (status column only, confirmed)" : ""}
+  Mode: ${allowCreate ? "read + create NEW products (INSERT-only, status=0)" : "read-only"}${allowPrice ? " + price changes (price column only, confirmed)" : ""}${allowActivate ? " + activate products created by CartFlow (status column only, confirmed)" : ""}${allowStock ? " + set quantity of products created by CartFlow (quantity column only, confirmed)" : ""}
   HTTPS required: ${requireHttps} · IP allow-list: ${allowIps.length ? allowIps.join(", ") : "(none)"}
 ${bridgeUrl ? `  Bridge URL: ${bridgeUrl}` : "  ⚠ No --shop given: set OPENCART_BRIDGE_URL in .env.local to https://<shop>/index.php?route=extension/cartflow_bridge/api"}
 

@@ -1,6 +1,7 @@
 import "server-only";
 import { getDb } from "@/lib/db";
 import { activationStates } from "./activation";
+import { quantityStates } from "./stock";
 import type { PriceCheck } from "./price-check";
 import type { AiResult, Candidate, ItemWork, ProductFieldsDraft, SendStatus, SupplierPrice } from "./types";
 
@@ -168,6 +169,9 @@ export type QueueRow = {
   ocActive: boolean;
   /** sent items only: id of the last activation that can be undone */
   activationUndoId: number | null;
+  /** sent items only: quantity in the shop as far as CartFlow knows, and the last undoable change */
+  ocQuantity: number | null;
+  quantityUndoId: number | null;
   /** filled by the page (not by listQueue): price sanity check of the current draft */
   priceCheck?: PriceCheck | null;
   /** product title of the draft (null = not set yet) */
@@ -193,6 +197,7 @@ export function listQueue(): QueueRow[] {
     )
     .all() as Record<string, unknown>[];
   const states = activationStates();
+  const qty = quantityStates();
   return rows.map((r) => ({
     itemId: r.item_id as number,
     scanId: r.scan_id as string,
@@ -213,5 +218,7 @@ export function listQueue(): QueueRow[] {
     name: (r.draft_name as string | null) || null,
     ocActive: states.get(r.item_id as number)?.active ?? false,
     activationUndoId: states.get(r.item_id as number)?.undoId ?? null,
+    ocQuantity: qty.get(r.item_id as number)?.quantity ?? null,
+    quantityUndoId: qty.get(r.item_id as number)?.undoId ?? null,
   }));
 }

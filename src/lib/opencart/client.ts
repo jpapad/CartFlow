@@ -17,7 +17,7 @@ import {
   type PingResult,
   type ReferenceData,
   type SetManufacturerImageResult,
-  type UpdatePriceResult, setStatusSchema, type SetStatusResult } from "./types";
+  type UpdatePriceResult, setStatusSchema, type SetStatusResult, setQuantitySchema, type SetQuantityResult } from "./types";
 
 /**
  * Server-only client for the OpenCart bridge.
@@ -224,6 +224,12 @@ export async function setManufacturerImage(input: {
 export async function setProductStatus(input: { productId: number; model: string; from: 0 | 1; to: 0 | 1; dryRun?: boolean }): Promise<SetStatusResult> {
   const body = { product_id: input.productId, model: input.model, from: input.from, to: input.to, dry_run: !!input.dryRun };
   return (await call("set-status", setStatusSchema, { method: "POST", body, timeoutMs: 30_000 })).data;
+}
+
+/** Sets the quantity of ONE product (quantity column only, conditional on `from`). Bridge ≥ 2.7 with --allow-stock. */
+export async function setProductQuantity(input: { productId: number; model: string; from: number; to: number; dryRun?: boolean }): Promise<SetQuantityResult> {
+  const body = { product_id: input.productId, model: input.model, from: input.from, to: input.to, dry_run: !!input.dryRun };
+  return (await call("set-quantity", setQuantitySchema, { method: "POST", body, timeoutMs: 30_000 })).data;
 }
 
 export async function updatePrice(input: {

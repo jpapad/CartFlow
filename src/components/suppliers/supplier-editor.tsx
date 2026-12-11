@@ -145,6 +145,11 @@ export function SupplierEditor({
         <div>
           <label className="label">Προεπιλεγμένη φορολογική κλάση (ΦΠΑ)</label>
           {select("defaultTaxClassId", reference?.taxClasses)}
+          <p className={`mt-1 text-xs ${p.defaultTaxClassId ? "font-medium text-red-600" : "muted"}`}>
+            {p.defaultTaxClassId
+              ? "Προσοχή: με κλάση η τιμή αποθηκεύεται ΧΩΡΙΣ ΦΠΑ και το e-shop προσθέτει τους φόρους (και +2 € eco tax). Τα προϊόντα του e-shop δεν έχουν κλάση — άφησέ το «κανένα»."
+              : "Άφησέ το «κανένα»: η τιμή αποθηκεύεται τελική, με ΦΠΑ, όπως όλα τα προϊόντα του e-shop."}
+          </p>
         </div>
         <div>
           <label className="label">Προεπιλεγμένο stock status</label>

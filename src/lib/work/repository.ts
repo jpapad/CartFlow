@@ -2,6 +2,7 @@ import "server-only";
 import { getDb } from "@/lib/db";
 import { activationStates } from "./activation";
 import { quantityStates } from "./stock";
+import { taxFixCandidates, taxFixUndoIds } from "./tax-fix";
 import type { PriceCheck } from "./price-check";
 import type { AiResult, Candidate, ItemWork, ProductFieldsDraft, SendStatus, SupplierPrice } from "./types";
 
@@ -172,6 +173,9 @@ export type QueueRow = {
   /** sent items only: quantity in the shop as far as CartFlow knows, and the last undoable change */
   ocQuantity: number | null;
   quantityUndoId: number | null;
+  /** sent with a tax class by mistake → the corrected final price */
+  taxFix: { fromPrice: number; toPrice: number; vatPct: number } | null;
+  taxFixUndoId: number | null;
   /** filled by the page (not by listQueue): price sanity check of the current draft */
   priceCheck?: PriceCheck | null;
   /** product title of the draft (null = not set yet) */
@@ -198,6 +202,8 @@ export function listQueue(): QueueRow[] {
     .all() as Record<string, unknown>[];
   const states = activationStates();
   const qty = quantityStates();
+  const tax = taxFixCandidates();
+  const taxUndo = taxFixUndoIds();
   return rows.map((r) => ({
     itemId: r.item_id as number,
     scanId: r.scan_id as string,
@@ -220,5 +226,10 @@ export function listQueue(): QueueRow[] {
     activationUndoId: states.get(r.item_id as number)?.undoId ?? null,
     ocQuantity: qty.get(r.item_id as number)?.quantity ?? null,
     quantityUndoId: qty.get(r.item_id as number)?.undoId ?? null,
+    taxFix: (() => {
+      const c = tax.get(r.item_id as number);
+      return c ? { fromPrice: c.fromPrice, toPrice: c.toPrice, vatPct: c.vatPct } : null;
+    })(),
+    taxFixUndoId: taxUndo.get(r.item_id as number) ?? null,
   }));
 }

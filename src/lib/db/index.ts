@@ -195,6 +195,23 @@ const MIGRATIONS: string[] = [
    CREATE INDEX idx_quantity_changes_item ON quantity_changes(item_id, id);
    UPDATE item_work SET fields_json = json_set(fields_json, '$.quantity', 10)
      WHERE send_status IN ('none','error') AND json_extract(fields_json, '$.quantity') = 0;`,
+  // v14 — products CartFlow sent with a tax class by mistake: price + tax class fixed together
+  // (approved: only these two columns, only CartFlow's own products), kept for undo
+  `CREATE TABLE tax_fixes (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     item_id INTEGER NOT NULL,
+     product_id INTEGER NOT NULL,
+     model TEXT NOT NULL,
+     from_price REAL NOT NULL,
+     from_tax INTEGER NOT NULL,
+     to_price REAL NOT NULL,
+     to_tax INTEGER NOT NULL,
+     status TEXT NOT NULL,            -- applied | undone | failed
+     error TEXT,
+     created_at TEXT NOT NULL,
+     undone_at TEXT
+   );
+   CREATE INDEX idx_tax_fixes_item ON tax_fixes(item_id, id);`,
 ];
 
 function open(): DatabaseSync {

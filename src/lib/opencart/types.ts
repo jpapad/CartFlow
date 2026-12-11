@@ -122,6 +122,16 @@ export type SetStatusResult = z.infer<typeof setStatusSchema>;
 export const setQuantitySchema = setStatusSchema;
 export type SetQuantityResult = SetStatusResult;
 
+export const setPriceTaxSchema = z.object({
+  dry_run: z.boolean(),
+  product_id: z.number(),
+  from_price: z.number(),
+  to_price: z.number(),
+  from_tax_class_id: z.number(),
+  to_tax_class_id: z.number(),
+});
+export type SetPriceTaxResult = z.infer<typeof setPriceTaxSchema>;
+
 export const updatePriceSchema = z.object({
   dry_run: z.boolean(),
   product_id: z.number(),

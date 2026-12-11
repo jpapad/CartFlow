@@ -103,16 +103,13 @@ export function deactivateItems(itemIds: number[]): Promise<ActivationOutcome[]>
 async function setStatusItems(itemIds: number[], to: 0 | 1): Promise<ActivationOutcome[]> {
   const from: 0 | 1 = to === 1 ? 0 : 1;
   const same = to === 1 ? "Ήταν ήδη ενεργό." : "Ήταν ήδη ανενεργό.";
-  const states = activationStates();
+  // No skipping on CartFlow's own idea of the status: it may have been changed in the admin.
+  // The bridge's conditional update decides (409 status_changed → already in the wanted state).
   const out: ActivationOutcome[] = [];
   for (const id of itemIds) {
     const t = target(id);
     if (!t) {
       out.push({ itemId: id, ok: false, message: "Δεν είναι προϊόν που δημιούργησε το CartFlow." });
-      continue;
-    }
-    if (!!states.get(id)?.active === (to === 1)) {
-      out.push({ itemId: id, ok: true, message: same });
       continue;
     }
     try {

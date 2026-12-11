@@ -17,7 +17,7 @@ import {
   type PingResult,
   type ReferenceData,
   type SetManufacturerImageResult,
-  type UpdatePriceResult, setStatusSchema, type SetStatusResult, setQuantitySchema, type SetQuantityResult } from "./types";
+  type UpdatePriceResult, setStatusSchema, type SetStatusResult, setQuantitySchema, type SetQuantityResult, setPriceTaxSchema, type SetPriceTaxResult } from "./types";
 
 /**
  * Server-only client for the OpenCart bridge.
@@ -230,6 +230,28 @@ export async function setProductStatus(input: { productId: number; model: string
 export async function setProductQuantity(input: { productId: number; model: string; from: number; to: number; dryRun?: boolean }): Promise<SetQuantityResult> {
   const body = { product_id: input.productId, model: input.model, from: input.from, to: input.to, dry_run: !!input.dryRun };
   return (await call("set-quantity", setQuantitySchema, { method: "POST", body, timeoutMs: 30_000 })).data;
+}
+
+/** Price + tax class of ONE product, conditional on both (bridge ≥ 2.8 with --allow-price-update). */
+export async function setProductPriceTax(input: {
+  productId: number;
+  model: string;
+  fromPrice: number;
+  fromTaxClassId: number;
+  toPrice: number;
+  toTaxClassId: number;
+  dryRun?: boolean;
+}): Promise<SetPriceTaxResult> {
+  const body = {
+    product_id: input.productId,
+    model: input.model,
+    from_price: input.fromPrice,
+    from_tax_class_id: input.fromTaxClassId,
+    to_price: input.toPrice,
+    to_tax_class_id: input.toTaxClassId,
+    dry_run: !!input.dryRun,
+  };
+  return (await call("set-price-tax", setPriceTaxSchema, { method: "POST", body, timeoutMs: 30_000 })).data;
 }
 
 export async function updatePrice(input: {

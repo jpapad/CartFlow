@@ -29,6 +29,7 @@ import {
 import { sendItem, type SendOutcome } from "@/lib/work/send";
 import { activateItems, deactivateItems, undoActivation, type ActivationOutcome } from "@/lib/work/activation";
 import { setQuantities, undoQuantity, type QuantityOutcome } from "@/lib/work/stock";
+import { fixTax, undoTaxFix, type TaxFixOutcome } from "@/lib/work/tax-fix";
 import { fixTitles, type TitleFix } from "@/lib/ai/titles";
 import { baseTitle, dropTrailing, needsTitleFix, sameLetters } from "@/lib/work/title";
 import type { AiResult, ProductFieldsDraft } from "@/lib/work/types";
@@ -364,6 +365,23 @@ const itemIdsSchema = z.array(z.number().int().positive()).min(1).max(500);
 export async function activateItemsAction(itemIds: number[]): Promise<ActionResult<ActivationOutcome[]>> {
   return guard(async () => {
     const out = await activateItems([...new Set(itemIdsSchema.parse(itemIds))]);
+    refresh();
+    return out;
+  });
+}
+
+/** Fixes price + tax class of CartFlow products sent with a tax class by mistake (conditional, logged for undo). */
+export async function fixTaxAction(itemIds: number[]): Promise<ActionResult<TaxFixOutcome[]>> {
+  return guard(async () => {
+    const out = await fixTax([...new Set(itemIdsSchema.parse(itemIds))]);
+    refresh();
+    return out;
+  });
+}
+
+export async function undoTaxFixAction(fixId: number): Promise<ActionResult<TaxFixOutcome>> {
+  return guard(async () => {
+    const out = await undoTaxFix(z.number().int().positive().parse(fixId));
     refresh();
     return out;
   });

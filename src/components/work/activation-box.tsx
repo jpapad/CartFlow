@@ -3,13 +3,13 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { activateItemsAction, deactivateItemsAction, setQuantitiesAction, undoActivationAction, undoQuantityAction } from "@/app/actions/work";
+import { activateItemsAction, deactivateItemsAction, fixTaxAction, setQuantitiesAction, undoActivationAction, undoQuantityAction, undoTaxFixAction } from "@/app/actions/work";
 import { Badge, Notice } from "@/components/ui";
 import type { QueueRow } from "@/lib/work/repository";
 import { BulkDialog, type StepResult } from "./bulk-dialog";
 
 type Log = { code: string; ok: boolean; text: string };
-type Dialog = { kind: "activate"; rows: QueueRow[] } | { kind: "deactivate"; rows: QueueRow[] } | { kind: "quantity"; rows: QueueRow[]; to: number };
+type Dialog = { kind: "activate"; rows: QueueRow[] } | { kind: "tax"; rows: QueueRow[] } | { kind: "deactivate"; rows: QueueRow[] } | { kind: "quantity"; rows: QueueRow[]; to: number };
 
 /**
  * Per catalogue: products CartFlow already created. Enable them and set their stock quantity in
@@ -32,10 +32,9 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
   const activeOpen = showActive || inactive.length === 0;
   const visible = activeOpen ? sent : inactive;
   const chosen = visible.filter((r) => picked.has(r.itemId));
-  const chosenInactive = chosen.filter((r) => !r.ocActive);
-  const chosenActive = chosen.filter((r) => r.ocActive);
   const allOn = visible.length > 0 && chosen.length === visible.length;
   const zeroQty = sent.filter((r) => (r.ocQuantity ?? 0) <= 0).length;
+  const taxRows = sent.filter((r) => r.taxFix);
 
   const toggle = (id: number) =>
     setPicked((s) => {
@@ -45,20 +44,25 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
       return n;
     });
 
-  const undo = async (r: QueueRow, what: "status" | "quantity") => {
-    const id = what === "status" ? r.activationUndoId : r.quantityUndoId;
+  const undo = async (r: QueueRow, what: "status" | "quantity" | "tax") => {
+    const id = what === "status" ? r.activationUndoId : what === "quantity" ? r.quantityUndoId : r.taxFixUndoId;
     if (!id) return;
-    const q = what === "status" ? `το ${r.code} θα γίνει ξανά ${r.ocActive ? "ανενεργό" : "ενεργό"} στο e-shop` : `η ποσότητα του ${r.code} θα επιστρέψει στην προηγούμενη`;
+    const q =
+      what === "status"
+        ? `το ${r.code} θα γίνει ξανά ${r.ocActive ? "ανενεργό" : "ενεργό"} στο e-shop`
+        : what === "quantity"
+          ? `η ποσότητα του ${r.code} θα επιστρέψει στην προηγούμενη`
+          : `το ${r.code} θα πάρει ξανά την παλιά τιμή (χωρίς ΦΠΑ) και τη φορολογική κλάση`;
     if (!confirm(`Αναίρεση: ${q};`)) return;
     setBusy(true);
-    const res = what === "status" ? await undoActivationAction(id) : await undoQuantityAction(id);
+    const res = what === "status" ? await undoActivationAction(id) : what === "quantity" ? await undoQuantityAction(id) : await undoTaxFixAction(id);
     setLog([
       !res.ok
         ? { code: r.code, ok: false, text: res.error }
         : {
             code: r.code,
             ok: res.data.ok,
-            text: res.data.ok ? (what === "status" ? (r.ocActive ? "Έγινε ξανά ανενεργό" : "Έγινε ξανά ενεργό") : (res.data.message ?? "Αναιρέθηκε")) : (res.data.message ?? "Απέτυχε"),
+            text: res.data.ok ? (what === "tax" ? "Επέστρεψε η παλιά τιμή και κλάση" : what === "status" ? (r.ocActive ? "Έγινε ξανά ανενεργό" : "Έγινε ξανά ενεργό") : (res.data.message ?? "Αναιρέθηκε")) : (res.data.message ?? "Απέτυχε"),
           },
     ]);
     setBusy(false);
@@ -76,6 +80,12 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
     if (!res.ok) return { ok: false, text: res.error, fatal: true };
     const o = res.data[0];
     return { ok: !!o?.ok, text: o?.message ?? (o?.ok ? "Απενεργοποιήθηκε" : "Απέτυχε"), fatal: o?.fatal };
+  };
+  const runTax = async (itemId: number): Promise<StepResult> => {
+    const res = await fixTaxAction([itemId]);
+    if (!res.ok) return { ok: false, text: res.error, fatal: true };
+    const o = res.data[0];
+    return { ok: !!o?.ok, text: o?.message ?? (o?.ok ? "Διορθώθηκε" : "Απέτυχε"), fatal: o?.fatal };
   };
   const runQuantity = (to: number) => async (itemId: number): Promise<StepResult> => {
     const res = await setQuantitiesAction([itemId], to);
@@ -104,6 +114,16 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
       >
         ποσ. {r.ocQuantity ?? "?"}
       </span>
+      {r.taxFix && (
+        <span className="shrink-0 text-xs font-semibold text-red-600" title="Στάλθηκε με φορολογική κλάση: η τιμή είναι χωρίς ΦΠΑ">
+          {eur(r.taxFix.fromPrice)} χωρίς ΦΠΑ
+        </span>
+      )}
+      {r.taxFixUndoId && (
+        <button className="btn h-8 text-xs" disabled={busy} onClick={() => undo(r, "tax")} title="Αναίρεση διόρθωσης ΦΠΑ">
+          ↺ ΦΠΑ
+        </button>
+      )}
       {r.quantityUndoId && (
         <button className="btn h-8 text-xs" disabled={busy} onClick={() => undo(r, "quantity")} title="Αναίρεση αλλαγής ποσότητας">
           ↺ ποσ.
@@ -153,18 +173,18 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
         </label>
         <button
           className="btn-primary"
-          disabled={busy || chosenInactive.length === 0}
-          onClick={() => setDialog({ kind: "activate", rows: chosenInactive })}
+          disabled={busy || chosen.length === 0}
+          onClick={() => setDialog({ kind: "activate", rows: chosen })}
         >
-          {`Ενεργοποίηση (${chosenInactive.length})…`}
+          {`Ενεργοποίηση (${chosen.length})…`}
         </button>
         {activeOpen && (
           <button
             className="btn"
-            disabled={busy || chosenActive.length === 0}
-            onClick={() => setDialog({ kind: "deactivate", rows: chosenActive })}
+            disabled={busy || chosen.length === 0}
+            onClick={() => setDialog({ kind: "deactivate", rows: chosen })}
           >
-            {`Απενεργοποίηση (${chosenActive.length})…`}
+            {`Απενεργοποίηση (${chosen.length})…`}
           </button>
         )}
         <span className="flex items-center gap-1">
@@ -193,13 +213,26 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
           intro="Θα εμφανιστούν στους πελάτες. Αλλάζει μόνο η «Κατάσταση» (ανενεργό → ενεργό), μόνο σε προϊόντα που δημιούργησε το CartFlow. Υπάρχει αναίρεση."
           confirmLabel={`Ενεργοποίηση ${dialog.rows.length} προϊόντων`}
           runningLabel="Ενεργοποίηση"
-          detail={() => "ανενεργό → ενεργό"}
+          detail={() => "→ ενεργό (αν είναι ήδη, δεν αλλάζει)"}
           doneNote={(n) => `Τα ${n} είναι πλέον ενεργά — με «Αναίρεση» αν χρειαστεί.`}
           runOne={runActivate}
           onClose={() => {
             setDialog(null);
             setPicked(new Set());
           }}
+        />
+      )}
+      {dialog?.kind === "tax" && (
+        <BulkDialog
+          rows={dialog.rows}
+          title={`Διόρθωση τιμής ΦΠΑ σε ${dialog.rows.length} προϊόντα`}
+          intro="Στάλθηκαν με φορολογική κλάση, οπότε η τιμή τους αποθηκεύτηκε χωρίς ΦΠΑ. Η διόρθωση βάζει την τελική τιμή (με ΦΠΑ) και «καμία» κλάση, όπως όλα τα προϊόντα του e-shop. Αλλάζουν μόνο τιμή και κλάση, μόνο σε προϊόντα του CartFlow, και μόνο αν στο e-shop είναι ακόμα όπως τα έστειλε. Δεν αλλάζει την κατάσταση (ενεργό/ανενεργό). Υπάρχει αναίρεση."
+          confirmLabel={`Διόρθωση ${dialog.rows.length} τιμών`}
+          runningLabel="Διόρθωση"
+          detail={(r) => (r.taxFix ? `${eur(r.taxFix.fromPrice)} + κλάση → ${eur(r.taxFix.toPrice)} χωρίς κλάση` : "")}
+          doneNote={(n) => `${n} προϊόντα έχουν πλέον την τελική τιμή με ΦΠΑ — με «↺ ΦΠΑ» αν χρειαστεί αναίρεση.`}
+          runOne={runTax}
+          onClose={() => setDialog(null)}
         />
       )}
       {dialog?.kind === "deactivate" && (
@@ -209,7 +242,7 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
           intro="Θα κρυφτούν από τους πελάτες μέχρι να τα ενεργοποιήσεις ξανά. Αλλάζει μόνο η «Κατάσταση» (ενεργό → ανενεργό), μόνο σε προϊόντα που δημιούργησε το CartFlow. Υπάρχει αναίρεση."
           confirmLabel={`Απενεργοποίηση ${dialog.rows.length} προϊόντων`}
           runningLabel="Απενεργοποίηση"
-          detail={() => "ενεργό → ανενεργό"}
+          detail={() => "→ ανενεργό (αν είναι ήδη, δεν αλλάζει)"}
           doneNote={(n) => `Τα ${n} είναι πλέον ανενεργά. Διόρθωσέ τα στο admin και ενεργοποίησέ τα ξανά από εδώ.`}
           runOne={runDeactivate}
           onClose={() => {
@@ -233,6 +266,19 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
             setPicked(new Set());
           }}
         />
+      )}
+      {taxRows.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3 border-t border-line bg-red-500/5 px-5 py-3">
+          <div className="min-w-0 flex-1 text-sm">
+            <b className="text-red-700">{taxRows.length} προϊόντα στάλθηκαν με τιμή χωρίς ΦΠΑ</b>
+            <div className="muted text-xs">
+              Είχαν φορολογική κλάση, ενώ τα προϊόντα του e-shop δεν έχουν. Η διόρθωση βάζει την τελική τιμή και «καμία» κλάση.
+            </div>
+          </div>
+          <button className="btn-primary" disabled={busy} onClick={() => setDialog({ kind: "tax", rows: taxRows })}>
+            {`Διόρθωση τιμών ΦΠΑ (${taxRows.length})…`}
+          </button>
+        </div>
       )}
       {log.length > 0 && (
         <div className="px-5 pb-3">
@@ -266,3 +312,5 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
     </div>
   );
 }
+
+const eur = (n: number) => `${n.toFixed(2).replace(".", ",")} €`;

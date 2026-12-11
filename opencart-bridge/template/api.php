@@ -53,7 +53,7 @@ if (!class_exists('CartflowBridgeHalt')) {
 if (!class_exists('CartflowBridgeRuntime')) {
     class CartflowBridgeRuntime
     {
-        const VERSION = '2.7.0';
+        const VERSION = '2.8.0';
         const ALLOW_CREATE = __ALLOW_CREATE__;
         const ALLOW_PRICE_UPDATE = __ALLOW_PRICE_UPDATE__;
         const ALLOW_ACTIVATE = __ALLOW_ACTIVATE__;
@@ -332,6 +332,12 @@ if (!class_exists('CartflowBridgeRuntime')) {
                         $this->fail(403, 'activate_disabled', 'Status changes are disabled (build the package with --allow-activate).');
                     }
                     $this->ok($this->setStatus());
+                    break;
+                case 'set-price-tax':
+                    if (!self::ALLOW_PRICE_UPDATE) {
+                        $this->fail(403, 'price_update_disabled', 'Price changes are disabled (build the package with --allow-price-update).');
+                    }
+                    $this->ok($this->setPriceTax());
                     break;
                 case 'update-price':
                     if (!self::ALLOW_PRICE_UPDATE) {
@@ -697,6 +703,74 @@ if (!class_exists('CartflowBridgeRuntime')) {
                 }
             }
             return array('dry_run' => false, 'product_id' => $pid, 'old_price' => $old, 'new_price' => $new);
+        }
+
+        /**
+         * set-price-tax: price + tax_class_id of ONE product, nothing else. Used by CartFlow only for
+         * products it created itself with a tax class by mistake (net price + class → final price, no
+         * class) and for the undo. Conditional: only if model, price and tax class are still `from`.
+         */
+        private function setPriceTax()
+        {
+            if (!isset($_SERVER['REQUEST_METHOD']) || $_SERVER['REQUEST_METHOD'] !== 'POST') {
+                $this->fail(405, 'method_not_allowed', 'Use POST.');
+            }
+            $b = json_decode((string)file_get_contents('php://input', false, null, 0, 16384), true);
+            if (!is_array($b)) $this->fail(400, 'bad_request', 'Invalid JSON.');
+            try {
+                $pid = isset($b['product_id']) && is_int($b['product_id']) ? $b['product_id'] : 0;
+                if ($pid <= 0) throw new InvalidArgumentException('product_id is required');
+                $model = self::str($b, 'model', 64, true);
+                foreach (array('from_price', 'to_price') as $k) {
+                    if (!isset($b[$k]) || !is_numeric($b[$k]) || (float)$b[$k] <= 0 || (float)$b[$k] > 9999999) throw new InvalidArgumentException("invalid $k");
+                }
+                foreach (array('from_tax_class_id', 'to_tax_class_id') as $k) {
+                    if (!isset($b[$k]) || !is_int($b[$k]) || $b[$k] < 0) throw new InvalidArgumentException("invalid $k");
+                }
+                $fromPrice = round((float)$b['from_price'], 4);
+                $toPrice = round((float)$b['to_price'], 4);
+                $fromTax = $b['from_tax_class_id'];
+                $toTax = $b['to_tax_class_id'];
+                if ($fromTax === $toTax) throw new InvalidArgumentException('the tax class must change');
+                $dryRun = !empty($b['dry_run']);
+            } catch (InvalidArgumentException $e) {
+                $this->fail(422, 'validation', $e->getMessage());
+            }
+
+            $this->rw = $this->newPdo();
+            $this->rw->exec("SET SESSION sql_mode = 'NO_ZERO_IN_DATE,NO_ENGINE_SUBSTITUTION'");
+            if ($toTax > 0 && !$this->rwAll("SELECT tax_class_id FROM `" . $this->p . "tax_class` WHERE tax_class_id = ?", array($toTax))) {
+                $this->fail(422, 'validation', 'Unknown tax class.');
+            }
+            $cur = $this->rwAll("SELECT product_id, model, price, tax_class_id FROM `" . $this->p . "product` WHERE product_id = ?", array($pid));
+            if (!$cur) $this->fail(404, 'not_found', 'Product not found.');
+            if ((string)$cur[0]['model'] !== $model) $this->fail(409, 'model_mismatch', 'The product model does not match.');
+            $nowPrice = round((float)$cur[0]['price'], 4);
+            $nowTax = (int)$cur[0]['tax_class_id'];
+            if (abs($nowPrice - $fromPrice) > 0.00005 || $nowTax !== $fromTax) {
+                $this->send(409, array(
+                    'ok' => false,
+                    'error' => array('code' => 'price_tax_changed', 'message' => 'Changed in the meantime (now price ' . $nowPrice . ', tax class ' . $nowTax . ').'),
+                    'current_price' => $nowPrice,
+                    'current_tax_class_id' => $nowTax,
+                ));
+            }
+            if ($dryRun) return array('dry_run' => true, 'product_id' => $pid, 'from_price' => $nowPrice, 'to_price' => $toPrice, 'from_tax_class_id' => $nowTax, 'to_tax_class_id' => $toTax);
+
+            $st = $this->rw->prepare(
+                "UPDATE `" . $this->p . "product` SET price = ?, tax_class_id = ?, date_modified = NOW()
+                 WHERE product_id = ? AND model = ? AND tax_class_id = ? AND ABS(price - ?) <= 0.00005 LIMIT 1"
+            );
+            $st->execute(array($toPrice, $toTax, $pid, $model, $fromTax, $fromPrice));
+            if ($st->rowCount() !== 1) $this->fail(409, 'price_tax_changed', 'Changed in the meantime.');
+
+            if ($this->cache) {
+                try {
+                    $this->cache->delete('product');
+                } catch (Exception $e) {
+                }
+            }
+            return array('dry_run' => false, 'product_id' => $pid, 'from_price' => $nowPrice, 'to_price' => $toPrice, 'from_tax_class_id' => $nowTax, 'to_tax_class_id' => $toTax);
         }
 
         /**

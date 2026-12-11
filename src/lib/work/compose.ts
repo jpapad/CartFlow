@@ -6,7 +6,7 @@ import { getCachedReference } from "@/lib/opencart/reference-cache";
 import type { CreateProductPayload, ReferenceData } from "@/lib/opencart/types";
 import { getItem, getScan } from "@/lib/scans/repository";
 import type { ScanItem } from "@/lib/scans/types";
-import { detectManufacturer, type ManufacturerHint } from "@/lib/suppliers/manufacturer";
+import { detectManufacturer, nameKey, type ManufacturerHint } from "@/lib/suppliers/manufacturer";
 import { getSupplier } from "@/lib/suppliers/repository";
 import type { SupplierProfile } from "@/lib/suppliers/schema";
 import { computePrice, grossToNet, parsePrice } from "@/lib/pricing";
@@ -55,11 +55,15 @@ export function manufacturerHint(item: ScanItem, profile: SupplierProfile, ref: 
  * The word after " - " at the end of the title: the supplier's fixed suffix if it has one (e.g. TOBAKI),
  * otherwise the product's manufacturer/brand (e.g. MTX, FEDERAL, ASPIRA).
  */
+/** Manufacturers that never appear as the title suffix (compared with nameKey). */
+const HIDDEN_SUFFIX = new Set(["OEM"]);
+
 export function titleSuffixFor(item: ScanItem, profile: SupplierProfile, ref: ReferenceData | null, manufacturerId: number | null | undefined): string {
   if (profile.titleSuffix.trim()) return profile.titleSuffix.trim();
   const byId = manufacturerId ? ref?.manufacturers.find((m) => m.manufacturer_id === manufacturerId)?.name : null;
   const name = byId ?? manufacturerHint(item, profile, ref)?.name ?? null;
-  return name ? name.trim().toLocaleUpperCase("en") : "";
+  // generic «OEM» is not shown in the title (owner's choice)
+  return name && !HIDDEN_SUFFIX.has(nameKey(name)) ? name.trim().toLocaleUpperCase("en") : "";
 }
 
 /** Catalogue words the supplier uses for this manufacturer (aliases, e.g. «TW» for TAIWAN): not part of the title. */

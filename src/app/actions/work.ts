@@ -187,9 +187,8 @@ export async function generateAiAction(itemId: number) {
         cataloguePrice: item.priceRaw,
         catalogueContext: item.context,
         supplierName: profile.name,
-        manufacturerName: profile.manufacturerId
-          ? (ref.manufacturers.find((m) => m.manufacturer_id === profile.manufacturerId)?.name ?? null)
-          : null,
+        // the AI only sees a real brand: no suffix (e.g. generic OEM) → no manufacturer name to add to the title
+        manufacturerName: titleSuffixFor(item, profile, ref, work.fields.manufacturer_id ?? null) || null,
         supplierTitle: work.supplierTitle,
         supplierText: work.supplierText,
         supplierUrl: work.supplierUrl,

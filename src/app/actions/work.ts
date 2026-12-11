@@ -27,7 +27,7 @@ import {
   setReady,
 } from "@/lib/work/repository";
 import { sendItem, type SendOutcome } from "@/lib/work/send";
-import { activateItems, undoActivation, type ActivationOutcome } from "@/lib/work/activation";
+import { activateItems, deactivateItems, undoActivation, type ActivationOutcome } from "@/lib/work/activation";
 import { setQuantities, undoQuantity, type QuantityOutcome } from "@/lib/work/stock";
 import { fixTitles, type TitleFix } from "@/lib/ai/titles";
 import { baseTitle, dropTrailing, needsTitleFix, sameLetters } from "@/lib/work/title";
@@ -369,7 +369,16 @@ export async function activateItemsAction(itemIds: number[]): Promise<ActionResu
   });
 }
 
-/** Reverts one activation (1 → 0), only if the product is still enabled. */
+/** Disables products CartFlow created (status 1 → 0 only, conditional, logged for undo). */
+export async function deactivateItemsAction(itemIds: number[]): Promise<ActionResult<ActivationOutcome[]>> {
+  return guard(async () => {
+    const out = await deactivateItems([...new Set(itemIdsSchema.parse(itemIds))]);
+    refresh();
+    return out;
+  });
+}
+
+/** Reverts one activation/deactivation, only if the product still has the new status. */
 export async function undoActivationAction(changeId: number): Promise<ActionResult<ActivationOutcome>> {
   return guard(async () => {
     const out = await undoActivation(z.number().int().positive().parse(changeId));

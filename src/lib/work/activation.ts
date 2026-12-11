@@ -3,7 +3,7 @@ import { getDb } from "@/lib/db";
 import { BridgeError, setProductStatus } from "@/lib/opencart/client";
 
 /**
- * Enabling products that CartFlow itself created (approved exception to the
+ * Enabling / disabling products that CartFlow itself created (approved exception to the
  * "never modify existing products" rule): only items in CartFlow's own sent log,
  * only the `status` column, conditional on the current value, with undo.
  */
@@ -91,7 +91,18 @@ function message(e: unknown): { code: string; text: string } {
 }
 
 /** Enables the given items one by one. Stops early if the bridge refuses the action altogether. */
-export async function activateItems(itemIds: number[]): Promise<ActivationOutcome[]> {
+export function activateItems(itemIds: number[]): Promise<ActivationOutcome[]> {
+  return setStatusItems(itemIds, 1);
+}
+
+/** Disables (1 → 0) CartFlow's own products, e.g. to fix mistakes before showing them again. */
+export function deactivateItems(itemIds: number[]): Promise<ActivationOutcome[]> {
+  return setStatusItems(itemIds, 0);
+}
+
+async function setStatusItems(itemIds: number[], to: 0 | 1): Promise<ActivationOutcome[]> {
+  const from: 0 | 1 = to === 1 ? 0 : 1;
+  const same = to === 1 ? "Ήταν ήδη ενεργό." : "Ήταν ήδη ανενεργό.";
   const states = activationStates();
   const out: ActivationOutcome[] = [];
   for (const id of itemIds) {
@@ -100,25 +111,25 @@ export async function activateItems(itemIds: number[]): Promise<ActivationOutcom
       out.push({ itemId: id, ok: false, message: "Δεν είναι προϊόν που δημιούργησε το CartFlow." });
       continue;
     }
-    if (states.get(id)?.active) {
-      out.push({ itemId: id, ok: true, message: "Ήταν ήδη ενεργό." });
+    if (!!states.get(id)?.active === (to === 1)) {
+      out.push({ itemId: id, ok: true, message: same });
       continue;
     }
     try {
-      await setProductStatus({ productId: t.productId, model: t.model, from: 0, to: 1 });
-      log(t, 0, 1, "applied", null);
-      setLocalStatus(t.productId, 1);
+      await setProductStatus({ productId: t.productId, model: t.model, from, to });
+      log(t, from, to, "applied", null);
+      setLocalStatus(t.productId, to);
       out.push({ itemId: id, ok: true });
     } catch (e) {
       const m = message(e);
       if (m.code === "status_changed") {
-        // Already enabled (e.g. from the admin) — record it, nothing to undo.
-        log(t, 1, 1, "already", m.text);
-        setLocalStatus(t.productId, 1);
-        out.push({ itemId: id, ok: true, message: "Ήταν ήδη ενεργό στο e-shop." });
+        // Already in the wanted state (e.g. changed from the admin) — record it, nothing to undo.
+        log(t, to, to, "already", m.text);
+        setLocalStatus(t.productId, to);
+        out.push({ itemId: id, ok: true, message: `${same.slice(0, -1)} στο e-shop.` });
         continue;
       }
-      log(t, 0, 1, "failed", m.text);
+      log(t, from, to, "failed", m.text);
       const fatal =
         !(e instanceof BridgeError) ||
         ["activate_disabled", "unknown_action", "unauthorized", "forbidden", "network", "timeout", "bad_response", "not_configured"].includes(m.code);
@@ -129,7 +140,7 @@ export async function activateItems(itemIds: number[]): Promise<ActivationOutcom
   return out;
 }
 
-/** Reverts one applied activation (1 → 0), only if the product is still enabled. */
+/** Reverts one applied status change (activation or deactivation), only if the product still has the new status. */
 export async function undoActivation(changeId: number): Promise<ActivationOutcome> {
   const c = getDb()
     .prepare("SELECT id, item_id, product_id, model, from_status, to_status, status FROM status_changes WHERE id = ?")

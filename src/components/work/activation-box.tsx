@@ -3,13 +3,13 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { activateItemsAction, setQuantitiesAction, undoActivationAction, undoQuantityAction } from "@/app/actions/work";
+import { activateItemsAction, deactivateItemsAction, setQuantitiesAction, undoActivationAction, undoQuantityAction } from "@/app/actions/work";
 import { Badge, Notice } from "@/components/ui";
 import type { QueueRow } from "@/lib/work/repository";
 import { BulkDialog, type StepResult } from "./bulk-dialog";
 
 type Log = { code: string; ok: boolean; text: string };
-type Dialog = { kind: "activate"; rows: QueueRow[] } | { kind: "quantity"; rows: QueueRow[]; to: number };
+type Dialog = { kind: "activate"; rows: QueueRow[] } | { kind: "deactivate"; rows: QueueRow[] } | { kind: "quantity"; rows: QueueRow[]; to: number };
 
 /**
  * Per catalogue: products CartFlow already created. Enable them and set their stock quantity in
@@ -33,6 +33,7 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
   const visible = activeOpen ? sent : inactive;
   const chosen = visible.filter((r) => picked.has(r.itemId));
   const chosenInactive = chosen.filter((r) => !r.ocActive);
+  const chosenActive = chosen.filter((r) => r.ocActive);
   const allOn = visible.length > 0 && chosen.length === visible.length;
   const zeroQty = sent.filter((r) => (r.ocQuantity ?? 0) <= 0).length;
 
@@ -47,7 +48,7 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
   const undo = async (r: QueueRow, what: "status" | "quantity") => {
     const id = what === "status" ? r.activationUndoId : r.quantityUndoId;
     if (!id) return;
-    const q = what === "status" ? `το ${r.code} θα γίνει ξανά ανενεργό στο e-shop` : `η ποσότητα του ${r.code} θα επιστρέψει στην προηγούμενη`;
+    const q = what === "status" ? `το ${r.code} θα γίνει ξανά ${r.ocActive ? "ανενεργό" : "ενεργό"} στο e-shop` : `η ποσότητα του ${r.code} θα επιστρέψει στην προηγούμενη`;
     if (!confirm(`Αναίρεση: ${q};`)) return;
     setBusy(true);
     const res = what === "status" ? await undoActivationAction(id) : await undoQuantityAction(id);
@@ -57,7 +58,7 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
         : {
             code: r.code,
             ok: res.data.ok,
-            text: res.data.ok ? (what === "status" ? "Έγινε ξανά ανενεργό" : (res.data.message ?? "Αναιρέθηκε")) : (res.data.message ?? "Απέτυχε"),
+            text: res.data.ok ? (what === "status" ? (r.ocActive ? "Έγινε ξανά ανενεργό" : "Έγινε ξανά ενεργό") : (res.data.message ?? "Αναιρέθηκε")) : (res.data.message ?? "Απέτυχε"),
           },
     ]);
     setBusy(false);
@@ -69,6 +70,12 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
     if (!res.ok) return { ok: false, text: res.error, fatal: true };
     const o = res.data[0];
     return { ok: !!o?.ok, text: o?.message ?? (o?.ok ? "Ενεργοποιήθηκε" : "Απέτυχε"), fatal: o?.fatal };
+  };
+  const runDeactivate = async (itemId: number): Promise<StepResult> => {
+    const res = await deactivateItemsAction([itemId]);
+    if (!res.ok) return { ok: false, text: res.error, fatal: true };
+    const o = res.data[0];
+    return { ok: !!o?.ok, text: o?.message ?? (o?.ok ? "Απενεργοποιήθηκε" : "Απέτυχε"), fatal: o?.fatal };
   };
   const runQuantity = (to: number) => async (itemId: number): Promise<StepResult> => {
     const res = await setQuantitiesAction([itemId], to);
@@ -109,8 +116,13 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
       ) : (
         <Badge dot>ανενεργό</Badge>
       )}
-      {r.ocActive && r.activationUndoId && (
-        <button className="btn h-8 text-xs" disabled={busy} onClick={() => undo(r, "status")} title="Αναίρεση ενεργοποίησης">
+      {r.activationUndoId && (
+        <button
+          className="btn h-8 text-xs"
+          disabled={busy}
+          onClick={() => undo(r, "status")}
+          title={r.ocActive ? "Αναίρεση ενεργοποίησης" : "Αναίρεση απενεργοποίησης"}
+        >
           Αναίρεση
         </button>
       )}
@@ -127,6 +139,7 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
           </div>
           <div className="muted text-xs">
             Τα νέα προϊόντα μπαίνουν ανενεργά. Τσέκαρε όσα έλεγξες στο e-shop και ενεργοποίησέ τα ή άλλαξε την ποσότητά τους από εδώ.
+            Για απενεργοποίηση άνοιξε τα «Ενεργά».
           </div>
         </div>
         <label className="flex items-center gap-1.5 text-sm">
@@ -145,6 +158,15 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
         >
           {`Ενεργοποίηση (${chosenInactive.length})…`}
         </button>
+        {activeOpen && (
+          <button
+            className="btn"
+            disabled={busy || chosenActive.length === 0}
+            onClick={() => setDialog({ kind: "deactivate", rows: chosenActive })}
+          >
+            {`Απενεργοποίηση (${chosenActive.length})…`}
+          </button>
+        )}
         <span className="flex items-center gap-1">
           <input
             className="input h-9 w-20"
@@ -174,6 +196,22 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
           detail={() => "ανενεργό → ενεργό"}
           doneNote={(n) => `Τα ${n} είναι πλέον ενεργά — με «Αναίρεση» αν χρειαστεί.`}
           runOne={runActivate}
+          onClose={() => {
+            setDialog(null);
+            setPicked(new Set());
+          }}
+        />
+      )}
+      {dialog?.kind === "deactivate" && (
+        <BulkDialog
+          rows={dialog.rows}
+          title={`Απενεργοποίηση ${dialog.rows.length} προϊόντων`}
+          intro="Θα κρυφτούν από τους πελάτες μέχρι να τα ενεργοποιήσεις ξανά. Αλλάζει μόνο η «Κατάσταση» (ενεργό → ανενεργό), μόνο σε προϊόντα που δημιούργησε το CartFlow. Υπάρχει αναίρεση."
+          confirmLabel={`Απενεργοποίηση ${dialog.rows.length} προϊόντων`}
+          runningLabel="Απενεργοποίηση"
+          detail={() => "ενεργό → ανενεργό"}
+          doneNote={(n) => `Τα ${n} είναι πλέον ανενεργά. Διόρθωσέ τα στο admin και ενεργοποίησέ τα ξανά από εδώ.`}
+          runOne={runDeactivate}
           onClose={() => {
             setDialog(null);
             setPicked(new Set());

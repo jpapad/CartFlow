@@ -46,6 +46,8 @@ const isCodeToken = (t: string) =>
     (NUMERIC_CODE.test(t) && t.replace(/\D/g, "").length >= 5)) &&
   !t.endsWith(":");
 const HEADING_MIN_H = 16;
+// supplier letterhead in large font (name, address, phone, e-mail) is not a section heading
+const LETTERHEAD_RE = /(^|\s)(ΤΗΛ|TEL|FAX|ΛΕΩΦ|ΟΔΟΣ)[\s.:]|E-?MAIL|@|WWW\.|^\d{3} ?\d{2}(\s|$)|(^|\s)(Α\.?Ε|Ε\.?Π\.?Ε|Ο\.?Ε)\.?$/;
 const LEFT_MARGIN_X = 48;
 
 type Line = { y: number; h: number; segs: Segment[] };
@@ -117,7 +119,8 @@ export function detectTable(
         (s) =>
           s.h >= HEADING_MIN_H &&
           /\p{L}{3,}/u.test(s.t) &&
-          !HEADER_RE.test(fold(s.t)),
+          !HEADER_RE.test(fold(s.t)) &&
+          !LETTERHEAD_RE.test(fold(s.t)),
       )
       .sort((a, b) => a.y - b.y);
     const headingAbove = (y: number) => {
@@ -137,10 +140,18 @@ export function detectTable(
     const ls = lines(segs);
     // "Κωδικός | Περιγραφή" lists with no price column at all (arrival newsletters, stock lists):
     // a code in the code column is a product even without a price (the price is set by hand later).
+    // the description column may be titled after the product line ("Κωδικός | Ιμάντες BANDO | Εικόνα"):
+    // any text cell to the right of a "ΚΩΔΙΚΟΣ" header on the same header line counts
+    const codeHeaders = segs.filter((s) => /^ΚΩΔΙΚΟΣ/.test(fold(s.t)));
     const hasDescriptionCol = segs.some((s) => /^ΠΕΡΙΓΡΑΦ/.test(fold(s.t)));
+    const hasTextCol =
+      hasDescriptionCol ||
+      codeHeaders.some((h) =>
+        segs.some((s) => s !== h && s.x > h.x + h.w && Math.abs(s.y - h.y) <= Math.max(3, h.h * 0.4) && /\p{L}{3,}/u.test(s.t) && !/ΧΟΝΔΡ|ΛΙΑΝΙΚ|ΤΙΜΗ/.test(fold(s.t))),
+      );
     const priceless =
       colXs.length > 0 &&
-      hasDescriptionCol &&
+      hasTextCol &&
       !segs.some((s) => /ΧΟΝΔΡ|ΛΙΑΝΙΚ|ΑΝΕΥ|^ΤΙΜΗ|ΤΙΜΗ$/.test(fold(s.t))) &&
       !segs.some((s) => s.t.match(PRICE_TOKEN));
     const priceLabelBelow = (seg: Segment) =>

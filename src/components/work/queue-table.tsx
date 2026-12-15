@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Badge } from "@/components/ui";
 import { ActivationBox } from "./activation-box";
 import { SendDialog } from "./send-dialog";
+import { SupplierBulkBox } from "./supplier-bulk-box";
 import { TitleFixBox } from "./title-fix-box";
 import type { QueueRow } from "@/lib/work/repository";
 
@@ -270,6 +271,7 @@ export function QueueTable({
               </Link>
             )}
           </header>
+          <SupplierBulkBox rows={g.rows} />
           <TitleFixBox rows={g.rows} />
           {visible.length === 0 ? (
             <div className="muted px-5 py-4 text-sm">

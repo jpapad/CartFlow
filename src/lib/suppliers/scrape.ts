@@ -393,6 +393,30 @@ export function parseProductHtml(html: string, url: string, profile: SupplierPro
   return parseProduct(cheerio.load(html), url, profile);
 }
 
+/**
+ * Unattended pick from a code search («Φόρτωση από προμηθευτή» for a whole catalogue): the one product
+ * whose title, link or image file carries the catalogue code — or the only product result at all.
+ * Brand/category links that shops list next to products («MTX») are not products. Anything else
+ * (several matches, none) is left for the user to choose.
+ */
+export function autoPick(candidates: Candidate[], code: string): { url: string; exact: boolean } | null {
+  const isProduct = (c: Candidate) => {
+    const u = new URL(c.url);
+    const route = u.searchParams.get("route") ?? "";
+    return !/manufacturer|category|brand/i.test(route + " " + u.pathname);
+  };
+  const products = candidates.filter(isProduct);
+  const keys = [code, code.replace(/^\d+-/, "")].map(norm).filter((k) => k.length >= 3);
+  const has = (c: Candidate) => {
+    const hay = [c.title, decodeURIComponent(c.url), c.image ? decodeURIComponent(c.image) : ""].map(norm);
+    return keys.some((k) => hay.some((h) => h.includes(k)));
+  };
+  const exact = products.filter(has);
+  if (exact.length === 1) return { url: exact[0].url, exact: true };
+  if (exact.length === 0 && products.length === 1) return { url: products[0].url, exact: false };
+  return null;
+}
+
 export async function fetchProductPage(profile: SupplierProfile, url: string): Promise<ProductPage> {
   // B2B shops hide prices from guests: log in first when credentials are configured.
   let loginError: string | null = null;

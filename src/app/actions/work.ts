@@ -12,7 +12,7 @@ import { readCandidate } from "@/lib/manufacturers/logo";
 import { nameKey } from "@/lib/suppliers/manufacturer";
 import { getItem, getScan } from "@/lib/scans/repository";
 import { getSupplier, saveSupplier } from "@/lib/suppliers/repository";
-import { fetchProductPage, searchSupplier } from "@/lib/suppliers/scrape";
+import { autoPick, fetchProductPage, searchSupplier } from "@/lib/suppliers/scrape";
 import { supplierJar } from "@/lib/suppliers/session";
 import { applyTransform } from "@/lib/suppliers/transform";
 import { AI_FIELDS, applyAi, buildPayload, defaultLanguageId, initialFields, supplierPriceHint, titleDropWords, titleRuleForItem, titleSuffixFor, type InsertPreview } from "@/lib/work/compose";
@@ -95,6 +95,55 @@ export async function searchSupplierAction(itemId: number, queryOverride?: strin
       refresh();
       throw e;
     }
+  });
+}
+
+export type AutoSupplierOutcome = {
+  itemId: number;
+  /** loaded = page fetched; choose = several results, the user picks; none = no result; skip = already done / locked */
+  status: "loaded" | "choose" | "none" | "skip" | "error";
+  /** loaded: the code was seen on the result (false = it was the only product the search returned) */
+  exact?: boolean;
+  price?: string | null;
+  priced?: boolean;
+  /** the supplier login failed: prices are not visible, the caller should stop */
+  loginError?: string | null;
+  error?: string;
+};
+
+/**
+ * «Φόρτωση από προμηθευτή» for many products, called one product at a time by the queue (so it can
+ * show progress and be stopped). Same read-only search + page load as the manual panel; it only picks
+ * a result on its own when the match is unambiguous (see autoPick), otherwise it leaves the results
+ * for the user. Never touches a product that already has a supplier page or was sent.
+ */
+export async function autoSupplierAction(itemId: number): Promise<ActionResult<AutoSupplierOutcome>> {
+  return guard(async () => {
+    const { id, item, profile } = ctx(itemId);
+    const work = getWork(id);
+    if (work.sendStatus === "sent" || work.sendStatus === "sending" || work.supplierUrl) return { itemId: id, status: "skip" } as AutoSupplierOutcome;
+    const query = applyTransform(item.code, profile.searchTransform).output || item.code;
+    let r;
+    try {
+      r = await searchSupplier(profile, query, item.code);
+    } catch (e) {
+      saveSearch(id, { query, url: "", candidates: null, error: (e as Error).message });
+      return { itemId: id, status: "error", error: (e as Error).message } as AutoSupplierOutcome;
+    }
+    saveSearch(id, { query, url: r.searchUrl, candidates: r.candidates, error: null });
+    const pick = r.directProduct && r.candidates[0] ? { url: r.candidates[0].url, exact: true } : autoPick(r.candidates, item.code);
+    if (!pick) return { itemId: id, status: r.candidates.length ? "choose" : "none" } as AutoSupplierOutcome;
+    const page = await fetchProductPage(profile, pick.url);
+    saveSupplierPage(id, { url: page.url, title: page.title, text: page.description, images: page.images, price: page.price });
+    const priced = fillPriceFromSupplier(id);
+    return {
+      itemId: id,
+      status: "loaded",
+      exact: pick.exact,
+      price: page.price?.raw ?? page.price?.exTax ?? null,
+      priced,
+      loginError: page.price?.loginError ?? null,
+    } as AutoSupplierOutcome;
   });
 }
 

@@ -4,6 +4,11 @@ import { Suspense } from "react";
 import { IconArrowRight, IconCheck, IconUpload } from "@/components/icons";
 import { Skeleton, formatDate } from "@/components/ui";
 import { getToday, type Activity, type InboxEntry } from "@/lib/home/today";
+import { ProgressBar } from "@/components/scans/scan-progress";
+import { scanProgress } from "@/lib/scans/progress";
+import { listScans } from "@/lib/scans/repository";
+import { NewScanButton, ScanDropzone } from "@/components/scans/scan-dropzone";
+import { listSuppliers } from "@/lib/suppliers/repository";
 
 const DAYS = ["Κυριακή", "Δευτέρα", "Τρίτη", "Τετάρτη", "Πέμπτη", "Παρασκευή", "Σάββατο"];
 const MONTHS = ["Ιανουαρίου", "Φεβρουαρίου", "Μαρτίου", "Απριλίου", "Μαΐου", "Ιουνίου", "Ιουλίου", "Αυγούστου", "Σεπτεμβρίου", "Οκτωβρίου", "Νοεμβρίου", "Δεκεμβρίου"];
@@ -27,6 +32,11 @@ async function TodayView() {
   await connection();
   const t = getToday();
   const now = new Date();
+  const prog = scanProgress();
+  const catalogues = listScans()
+    .map((s) => ({ s, p: prog.get(s.id) }))
+    .filter((x): x is { s: (typeof x)["s"]; p: NonNullable<(typeof x)["p"]> } => !!x.p && x.p.ready + x.p.inProgress + x.p.notStarted > 0)
+    .slice(0, 5);
   const needs = t.inbox.filter((i) => i.key !== "ready");
   const flowTotal = t.flow.sent + t.flow.ready + t.flow.working;
   const flow = [
@@ -73,13 +83,11 @@ async function TodayView() {
           ))}
         </ul>
 
-        <Link
-          href="/scans/new"
-          className="mt-4 flex items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-line p-6 text-sm muted transition hover:border-primary hover:text-primary-text"
-        >
+        <ScanDropzone suppliers={listSuppliers().map((x) => ({ id: x.profile.id, name: x.profile.name, hasPattern: x.profile.codePattern !== "" }))} />
+        <NewScanButton className="mt-4 flex w-full items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-line p-6 text-sm muted transition hover:border-primary hover:text-primary-text">
           <IconUpload width={18} height={18} />
-          Νέος κατάλογος PDF — ανέβασμα και αυτόματος έλεγχος στο e-shop
-        </Link>
+          Νέος κατάλογος PDF — κλικ ή σύρε το αρχείο εδώ
+        </NewScanButton>
       </section>
 
       <aside className="space-y-4">
@@ -109,6 +117,37 @@ async function TodayView() {
             Άνοιγμα ουράς
           </Link>
         </div>
+
+        {catalogues.length > 0 && (
+          <div className="card">
+            <div className="flex items-baseline justify-between">
+              <div className="text-sm font-semibold">Κατάλογοι σε εξέλιξη</div>
+              <Link href="/scans" className="text-xs muted underline decoration-dotted">
+                όλοι
+              </Link>
+            </div>
+            <ul className="mt-3 space-y-3">
+              {catalogues.map(({ s, p }) => {
+                const total = p.sent + p.ready + p.inProgress + p.notStarted;
+                return (
+                  <li key={s.id}>
+                    <Link href={p.ready + p.inProgress > 0 ? `/work?scan=${s.id}` : `/scans/${s.id}`} className="group block">
+                      <div className="flex items-baseline gap-2 text-sm">
+                        <span className="min-w-0 flex-1 truncate font-medium group-hover:underline">{s.fileName.replace(/\.pdf$/i, "")}</span>
+                        <span className="shrink-0 text-xs muted tabular-nums">
+                          {p.sent}/{total}
+                        </span>
+                      </div>
+                      <div className="mt-1.5">
+                        <ProgressBar p={p} />
+                      </div>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
 
         <div className="card">
           <div className="text-sm font-semibold">Σύνδεση</div>

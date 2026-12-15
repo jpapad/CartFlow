@@ -199,13 +199,50 @@ export function getToday(): Today {
 function recentActivity(limit = 8): Activity[] {
   const db = getDb();
   const out: Activity[] = [];
-  for (const r of db
-    .prepare(
-      `SELECT i.code, w.oc_product_id, w.sent_at FROM item_work w JOIN scan_items i ON i.id = w.item_id
-       WHERE w.send_status = 'sent' AND w.sent_at IS NOT NULL ORDER BY w.sent_at DESC LIMIT ?`,
-    )
-    .all(limit) as { code: string; oc_product_id: number | null; sent_at: string }[])
-    out.push({ key: `s${r.code}${r.sent_at}`, text: `${r.code} δημιουργήθηκε στο e-shop (ανενεργό${r.oc_product_id ? `, #${r.oc_product_id}` : ""})`, at: r.sent_at, tone: "ok" });
+  // Bulk actions → one line per session (events less than 20 minutes apart), not one per product.
+  const sessions = (key: string, sql: string, text: (n: number) => string, tone: Activity["tone"]) => {
+    const times = (db.prepare(sql).all() as { at: string }[]).map((r) => r.at).sort().reverse();
+    let i = 0;
+    while (i < times.length && out.length < 200) {
+      const last = times[i];
+      let j = i;
+      while (j + 1 < times.length && Date.parse(times[j]) - Date.parse(times[j + 1]) < 20 * 60_000) j++;
+      out.push({ key: `${key}${last}`, text: text(j - i + 1), at: last, tone });
+      i = j + 1;
+      if (out.length > limit * 4) break;
+    }
+  };
+  const plural = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+  sessions(
+    "s",
+    `SELECT sent_at AS at FROM item_work WHERE send_status = 'sent' AND sent_at IS NOT NULL ORDER BY sent_at DESC LIMIT 2000`,
+    (n) => `${plural(n, "προϊόν δημιουργήθηκε", "προϊόντα δημιουργήθηκαν")} στο e-shop`,
+    "ok",
+  );
+  sessions(
+    "a",
+    `SELECT created_at AS at FROM status_changes WHERE status = 'applied' AND to_status = 1 ORDER BY id DESC LIMIT 2000`,
+    (n) => plural(n, "ενεργοποίηση", "ενεργοποιήσεις"),
+    "ok",
+  );
+  sessions(
+    "d",
+    `SELECT created_at AS at FROM status_changes WHERE status = 'applied' AND to_status = 0 ORDER BY id DESC LIMIT 2000`,
+    (n) => plural(n, "απενεργοποίηση", "απενεργοποιήσεις"),
+    "warn",
+  );
+  sessions(
+    "q",
+    `SELECT created_at AS at FROM quantity_changes WHERE status = 'applied' ORDER BY id DESC LIMIT 2000`,
+    (n) => plural(n, "αλλαγή ποσότητας", "αλλαγές ποσότητας"),
+    "info",
+  );
+  sessions(
+    "t",
+    `SELECT created_at AS at FROM tax_fixes WHERE status = 'applied' ORDER BY id DESC LIMIT 2000`,
+    (n) => plural(n, "διόρθωση τιμής ΦΠΑ", "διορθώσεις τιμών ΦΠΑ"),
+    "info",
+  );
   for (const r of db
     .prepare(`SELECT id, model, old_price, new_price, vat_pct, status, COALESCE(undone_at, applied_at, created_at) AS at FROM price_changes WHERE status IN ('applied','undone','error') ORDER BY id DESC LIMIT ?`)
     .all(limit) as { id: number; model: string; old_price: number; new_price: number; vat_pct: number; status: string; at: string }[]) {

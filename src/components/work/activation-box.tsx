@@ -29,7 +29,7 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
 
   if (sent.length === 0) return null;
 
-  const activeOpen = showActive || inactive.length === 0;
+  const activeOpen = showActive;
   const visible = activeOpen ? sent : inactive;
   const chosen = visible.filter((r) => picked.has(r.itemId));
   const allOn = visible.length > 0 && chosen.length === visible.length;
@@ -154,7 +154,7 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
       <div className="flex flex-wrap items-center gap-3 px-5 py-3">
         <div className="min-w-0 flex-1">
           <div className="text-sm font-semibold">
-            Στάλθηκαν – ανενεργά ({inactive.length})
+            Στάλθηκαν ({sent.length}) <span className="font-normal muted">· {inactive.length} ανενεργά</span>
             {zeroQty > 0 && <span className="ml-2 text-xs font-normal text-red-600">{zeroQty} με ποσότητα 0</span>}
           </div>
           <div className="muted text-xs">
@@ -294,21 +294,14 @@ export function ActivationBox({ rows }: { rows: QueueRow[] }) {
         </div>
       )}
       {inactive.length > 0 && <ul className="divide-y divide-line border-t border-line">{inactive.map(row)}</ul>}
-      {active.length > 0 && inactive.length > 0 && (
+      {active.length > 0 && (
         <div className="border-t border-line px-5 py-2">
           <button className="muted text-xs hover:underline" onClick={() => setShowActive((v) => !v)}>
             {activeOpen ? "▾" : "▸"} Ενεργά ({active.length})
           </button>
         </div>
       )}
-      {active.length > 0 && activeOpen && (
-        <>
-          {inactive.length === 0 && (
-            <div className="muted border-t border-line px-5 py-2 text-xs">Ενεργά ({active.length})</div>
-          )}
-          <ul className="divide-y divide-line border-t border-line">{active.map(row)}</ul>
-        </>
-      )}
+      {active.length > 0 && activeOpen && <ul className="divide-y divide-line border-t border-line">{active.map(row)}</ul>}
     </div>
   );
 }

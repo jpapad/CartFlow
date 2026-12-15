@@ -94,10 +94,16 @@ export function detectTable(
 
   for (const { page, segments } of pages) {
     const segs = segments.filter((s) => s.t.trim());
-    // code columns: x of "ΚΩΔΙΚΟΣ" headers, plus the left margin
+    // code columns: x of "ΚΩΔΙΚΟΣ" headers, plus the left margin. If no code is aligned with a header
+    // (header centred in its cell, codes left-aligned: x 130 vs 105), the column starts at the left edge
+    // of the codes that overlap the header horizontally. Aligned layouts are left exactly as before.
     const colXs = segs
       .filter((s) => /^ΚΩΔΙΚΟΣ/.test(fold(s.t)))
-      .map((s) => s.x);
+      .map((h) => {
+        if (segs.some((s) => Math.abs(h.x - s.x) <= 14 && codeOf(s))) return h.x;
+        const xs = segs.filter((s) => codeOf(s) && s.x < h.x && s.x >= h.x - 60 && s.x + s.w >= h.x - 6).map((s) => s.x);
+        return xs.length ? Math.min(...xs) : h.x;
+      });
     const inCodeCol = (s: Segment) =>
       s.x <= LEFT_MARGIN_X || colXs.some((x) => Math.abs(x - s.x) <= 14);
     const codeColStarts = [

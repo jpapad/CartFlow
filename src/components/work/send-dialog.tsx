@@ -305,8 +305,18 @@ export function SendDialog({ rows: initialRows, scopeLabel, onClose }: { rows: Q
             </button>
           )}
           {phase === "done" && ran === "real" && count("ok") > 0 && (
+            <a
+              className="btn"
+              target="_blank"
+              rel="noopener"
+              href={`/reports?items=${order.filter((r) => result.get(r.itemId)?.state === "ok").map((r) => r.itemId).join(",")}`}
+            >
+              Αναφορά (PDF)
+            </a>
+          )}
+          {phase === "done" && ran === "real" && count("ok") > 0 && (
             <span className="muted text-sm">
-              Τα {count("ok")} νέα προϊόντα είναι <b>ανενεργά</b> — ενεργοποίησέ τα από «Στάλθηκαν – ανενεργά» αφού τα δεις στο
+              Τα {count("ok")} νέα προϊόντα είναι <b>ανενεργά</b> — ενεργοποίησέ τα από το κουτί «Στάλθηκαν» αφού τα δεις στο
               e-shop.
             </span>
           )}

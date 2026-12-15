@@ -31,9 +31,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <Suspense fallback={<RailView path="" />}>
           <Rail />
         </Suspense>
-        <div className="md:pl-[68px]">
+        <div className="md:pl-[68px] print:pl-0">
           <TopBar />
-          <main className="mx-auto w-full max-w-[1600px] px-4 py-6 md:px-8 md:py-8">{children}</main>
+          <main className="mx-auto w-full max-w-[1600px] px-4 py-6 md:px-8 md:py-8 print:max-w-none print:p-0">{children}</main>
         </div>
       </body>
     </html>

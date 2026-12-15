@@ -9,6 +9,39 @@ import { SendDialog } from "./send-dialog";
 import { TitleFixBox } from "./title-fix-box";
 import type { QueueRow } from "@/lib/work/repository";
 
+type View = "open" | "work" | "ready" | "error";
+const isOpen = (r: QueueRow) => r.sendStatus !== "sent";
+const VIEWS: { key: View; label: string; test: (r: QueueRow) => boolean }[] = [
+  { key: "open", label: "Όλα ανοιχτά", test: isOpen },
+  { key: "work", label: "Θέλουν δουλειά", test: (r) => isOpen(r) && !r.ready && r.sendStatus !== "error" && r.sendStatus !== "sending" },
+  { key: "ready", label: "Έτοιμα", test: (r) => isOpen(r) && r.ready && r.sendStatus !== "error" },
+  { key: "error", label: "Σφάλματα", test: (r) => r.sendStatus === "error" || r.priceCheck?.level === "error" },
+];
+
+/** The first unfinished step of an open item («→ Εικόνες»). */
+function nextStepLabel(r: QueueRow): string {
+  if (r.sendStatus === "error") return "Ξανά αποστολή";
+  if (r.ready) return "Έτοιμο για αποστολή";
+  if (!r.hasSupplierPage) return "→ Προμηθευτής";
+  if (r.imagesApproved === 0) return "→ Εικόνες";
+  if (!r.hasAi) return "→ Κείμενα";
+  return "→ Έλεγχος & «Έτοιμο»";
+}
+
+function GroupBar({ rows }: { rows: QueueRow[] }) {
+  const sent = rows.filter((r) => r.sendStatus === "sent").length;
+  const ready = rows.filter((r) => isOpen(r) && r.ready).length;
+  const work = rows.length - sent - ready;
+  const total = rows.length || 1;
+  return (
+    <div className="mt-2 flex h-1.5 w-full max-w-md overflow-hidden rounded-full bg-black/5 dark:bg-white/10" title={`${sent} στάλθηκαν · ${ready} έτοιμα · ${work} σε επεξεργασία`}>
+      <div className="bg-emerald-500" style={{ width: `${(sent / total) * 100}%` }} />
+      <div className="bg-blue-500" style={{ width: `${(ready / total) * 100}%` }} />
+      <div className="bg-amber-400" style={{ width: `${(work / total) * 100}%` }} />
+    </div>
+  );
+}
+
 type Group = {
   scanId: string;
   file: string;
@@ -26,6 +59,7 @@ export function QueueTable({
 }) {
   const router = useRouter();
   const [sending, setSending] = useState(false);
+  const [view, setView] = useState<View>("open");
 
   const groups: Group[] = [];
   for (const r of allRows) {
@@ -182,6 +216,23 @@ export function QueueTable({
           Αποστολή έτοιμων ({ready.length})…
         </button>
       </div>
+      <div className="flex flex-wrap gap-1 rounded-xl border border-line bg-surface p-0.5 text-sm w-fit" role="tablist" aria-label="Φίλτρο κατάστασης">
+        {VIEWS.map((v) => {
+          const n = rows.filter(v.test).length;
+          if (v.key === "error" && n === 0) return null;
+          return (
+            <button
+              key={v.key}
+              role="tab"
+              aria-selected={view === v.key}
+              onClick={() => setView(v.key)}
+              className={`rounded-lg px-3 py-1.5 ${view === v.key ? "bg-primary-soft font-medium text-primary-text" : "muted hover:text-foreground"} ${v.key === "error" && view !== v.key ? "text-red-600" : ""}`}
+            >
+              {v.label} <span className="tabular-nums opacity-70">{n}</span>
+            </button>
+          );
+        })}
+      </div>
       {sending && (
         <SendDialog
           rows={pending}
@@ -189,7 +240,12 @@ export function QueueTable({
           onClose={() => setSending(false)}
         />
       )}
-      {shown.map((g) => (
+      {shown.map((g) => {
+        const test = VIEWS.find((v) => v.key === view)!.test;
+        const visible = g.rows.filter(test);
+        const openN = openCount(g);
+        if (visible.length === 0 && openN > 0 && !g.rows.some((r) => r.sendStatus === "sent")) return null;
+        return (
         <section key={g.scanId} className="card overflow-hidden p-0">
           <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-5 py-3">
             <div className="min-w-0 flex-1">
@@ -203,6 +259,7 @@ export function QueueTable({
                 έτοιμα · {g.rows.filter((r) => r.sendStatus === "sent").length}{" "}
                 στάλθηκαν
               </div>
+              <GroupBar rows={g.rows} />
             </div>
             <Link href={`/scans/${g.scanId}`} className="btn h-9 text-xs">
               Κατάλογος
@@ -214,6 +271,11 @@ export function QueueTable({
             )}
           </header>
           <TitleFixBox rows={g.rows} />
+          {visible.length === 0 ? (
+            <div className="muted px-5 py-4 text-sm">
+              {openN === 0 ? "✓ Όλα τα προϊόντα αυτού του καταλόγου στάλθηκαν." : "Κανένα προϊόν σε αυτό το φίλτρο."}
+            </div>
+          ) : (
           <div className="overflow-x-auto">
             <table className="table">
               <thead>
@@ -227,7 +289,7 @@ export function QueueTable({
                 </tr>
               </thead>
               <tbody>
-                {g.rows.map((r) => {
+                {visible.map((r) => {
                   const steps = [
                     { on: r.hasSupplierPage, label: "Προμηθευτής" },
                     {
@@ -269,9 +331,7 @@ export function QueueTable({
                               className={`h-1.5 w-6 rounded-full ${s.on ? "bg-emerald-500" : "bg-black/10 dark:bg-white/10"}`}
                             />
                           ))}
-                          <span className="muted ml-1 text-xs tabular-nums">
-                            {steps.filter((s) => s.on).length}/4
-                          </span>
+                          <span className={`ml-1 text-xs whitespace-nowrap ${r.ready ? "font-medium text-blue-600" : "muted"}`}>{nextStepLabel(r)}</span>
                         </div>
                       </td>
                       <td className="whitespace-nowrap">{priceCell(r)}</td>
@@ -301,9 +361,11 @@ export function QueueTable({
               </tbody>
             </table>
           </div>
+          )}
           <ActivationBox rows={g.rows} />
         </section>
-      ))}
+        );
+      })}
     </div>
   );
 }

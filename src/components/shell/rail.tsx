@@ -2,17 +2,18 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { IconFile, IconInbox, IconLogo, IconPlug, IconQueue, IconStar, IconTruck } from "@/components/icons";
+import { IconFile, IconInbox, IconLogo, IconPlug, IconQueue, IconReport, IconStar, IconTruck } from "@/components/icons";
 
 const MAIN = [
-  { href: "/", label: "Σήμερα", icon: IconInbox, exact: true },
-  { href: "/scans", label: "Κατάλογοι PDF", icon: IconFile },
-  { href: "/work", label: "Ουρά εργασίας", icon: IconQueue },
+  { href: "/", label: "Σήμερα", short: "Σήμερα", icon: IconInbox, exact: true },
+  { href: "/scans", label: "Κατάλογοι PDF", short: "Κατάλογοι", icon: IconFile },
+  { href: "/work", label: "Ουρά εργασίας", short: "Ουρά", icon: IconQueue },
+  { href: "/reports", label: "Αναφορές", short: "Αναφορές", icon: IconReport },
 ];
 const SETUP = [
-  { href: "/suppliers", label: "Προμηθευτές", icon: IconTruck },
-  { href: "/manufacturers", label: "Κατασκευαστές", icon: IconStar },
-  { href: "/settings", label: "Σύνδεση OpenCart", icon: IconPlug },
+  { href: "/suppliers", label: "Προμηθευτές", short: "Προμηθ.", icon: IconTruck },
+  { href: "/manufacturers", label: "Κατασκευαστές", short: "Κατασκ.", icon: IconStar },
+  { href: "/settings", label: "Σύνδεση OpenCart", short: "Σύνδεση", icon: IconPlug },
 ];
 
 export function Rail() {
@@ -31,21 +32,19 @@ export function RailView({ path }: { path: string }) {
         aria-label={n.label}
         title={n.label}
         aria-current={on ? "page" : undefined}
-        className={`group relative grid size-11 shrink-0 place-items-center rounded-xl transition ${
-          on ? "bg-primary-soft text-primary-text" : "muted hover:bg-black/5 dark:hover:bg-white/5"
+        className={`group relative flex h-11 shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl px-2 transition md:h-auto md:w-[60px] md:py-1.5 ${
+          on ? "bg-primary-soft text-primary-text" : "muted hover:bg-black/5 hover:text-foreground dark:hover:bg-white/5"
         }`}
       >
         <n.icon width={20} height={20} strokeWidth={2} />
-        <span className="pointer-events-none absolute left-full z-50 ml-2 hidden rounded-lg bg-foreground px-2 py-1 text-xs font-medium whitespace-nowrap text-background opacity-0 transition group-hover:opacity-100 md:block">
-          {n.label}
-        </span>
+        <span className={`hidden text-[10px] leading-tight md:block ${on ? "font-semibold" : ""}`}>{n.short}</span>
       </Link>
     );
   };
   return (
     <nav
       aria-label="Κύριο μενού"
-      className="sticky top-0 z-40 flex items-center gap-1 overflow-x-auto border-b border-line px-3 py-2 md:fixed md:inset-y-0 md:left-0 md:w-[68px] md:flex-col md:overflow-visible md:border-r md:border-b-0 md:px-0 md:py-4"
+      className="sticky top-0 z-40 flex print:hidden items-center gap-1 overflow-x-auto border-b border-line px-3 py-2 md:fixed md:inset-y-0 md:left-0 md:w-[68px] md:flex-col md:overflow-visible md:border-r md:border-b-0 md:px-0 md:py-4"
       style={{ background: "var(--rail)" }}
     >
       <Link href="/" aria-label="CartFlow — Σήμερα" className="mr-2 grid size-9 shrink-0 place-items-center rounded-[11px] bg-primary text-white md:mr-0 md:mb-3">

@@ -9,10 +9,13 @@ type Phase = { kind: "idle" } | { kind: "uploading"; pct: number } | { kind: "pr
 
 const UPLOAD_TIMEOUT_MS = 15 * 60 * 1000;
 
-export function UploadForm({ suppliers }: { suppliers: SupplierOption[] }) {
+const isPdf = (f: File) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
+
+export function UploadForm({ suppliers, initialFile = null, bare = false }: { suppliers: SupplierOption[]; initialFile?: File | null; bare?: boolean }) {
   const router = useRouter();
   const [supplier, setSupplier] = useState(suppliers[0]?.id ?? "");
-  const [file, setFile] = useState<File | null>(null);
+  const [file, setFile] = useState<File | null>(initialFile);
+  const [over, setOver] = useState(false);
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [error, setError] = useState<string | null>(null);
   const [startedAt, setStartedAt] = useState<number | null>(null);
@@ -75,8 +78,15 @@ export function UploadForm({ suppliers }: { suppliers: SupplierOption[] }) {
   const sel = suppliers.find((s) => s.id === supplier);
   const pct = phase.kind === "uploading" ? phase.pct : 100;
 
+  const pick = (f: File | null | undefined) => {
+    if (!f) return;
+    if (!isPdf(f)) return setError("Μόνο αρχεία PDF.");
+    setError(null);
+    setFile(f);
+  };
+
   return (
-    <div className="card max-w-2xl space-y-4">
+    <div className={bare ? "space-y-4" : "card max-w-2xl space-y-4"}>
       <div>
         <label className="label">Προμηθευτής του καταλόγου</label>
         <select className="input" value={supplier} disabled={busy} onChange={(e) => setSupplier(e.target.value)}>
@@ -94,14 +104,34 @@ export function UploadForm({ suppliers }: { suppliers: SupplierOption[] }) {
       </div>
       <div>
         <label className="label">Αρχείο PDF (με επιλέξιμο κείμενο)</label>
-        <input
-          type="file"
-          accept="application/pdf,.pdf"
-          className="input"
-          disabled={busy}
-          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-        />
-        {file && <p className="muted mt-1 text-xs">{(file.size / 1024 / 1024).toFixed(1)} MB</p>}
+        <label
+          onDragOver={(e) => {
+            e.preventDefault();
+            setOver(true);
+          }}
+          onDragLeave={() => setOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setOver(false);
+            if (!busy) pick(e.dataTransfer.files?.[0]);
+          }}
+          className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed p-6 text-center text-sm transition ${
+            over ? "border-primary bg-primary-soft" : file ? "border-emerald-500/50 bg-emerald-500/5" : "border-line hover:border-primary"
+          } ${busy ? "pointer-events-none opacity-60" : ""}`}
+        >
+          <input type="file" accept="application/pdf,.pdf" className="sr-only" disabled={busy} onChange={(e) => pick(e.target.files?.[0])} />
+          {file ? (
+            <>
+              <span className="font-medium">📄 {file.name}</span>
+              <span className="muted text-xs">{(file.size / 1024 / 1024).toFixed(1)} MB · κλικ ή σύρε άλλο για αλλαγή</span>
+            </>
+          ) : (
+            <>
+              <span className="font-medium">Σύρε εδώ το PDF</span>
+              <span className="muted text-xs">ή κάνε κλικ για επιλογή αρχείου</span>
+            </>
+          )}
+        </label>
       </div>
 
       {busy && (

@@ -108,6 +108,13 @@ export const IconInbox = (p: P) => (
   </svg>
 );
 
+export const IconReport = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M4 20h16" />
+    <path d="M7 16v-5M12 16V6M17 16v-8" />
+  </svg>
+);
+
 export const IconStar = (p: P) => (
   <svg {...base(p)}>
     <path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4l-5.2 2.7 1-5.8L3.5 9.2l5.9-.9z" />

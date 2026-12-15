@@ -193,3 +193,23 @@ body {
     @apply shadow-sm;
   }
 }
+
+/* Reports: A4, light colours, no app chrome (rail / top bar have print:hidden) */
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+  html,
+  body {
+    background: #fff !important;
+    color: #000 !important;
+  }
+  .report,
+  .report * {
+    background: transparent !important;
+  }
+  .report thead {
+    display: table-header-group;
+  }
+}

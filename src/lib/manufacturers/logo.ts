@@ -5,7 +5,9 @@ import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
 import * as cheerio from "cheerio";
 import sharp from "sharp";
-import { AI_MODEL, aiConfigured } from "@/lib/ai/enrich";
+import { AI_MODEL, aiConfigured, toAiError } from "@/lib/ai/enrich";
+import { geminiReason, geminiSearchText } from "@/lib/ai/gemini";
+import { anthropicConfigured, geminiConfigured, runAi } from "@/lib/ai/provider";
 import { getDataDir } from "@/lib/env";
 import { safeFetch } from "@/lib/net/safe-fetch";
 
@@ -82,29 +84,60 @@ export async function readCandidate(id: string): Promise<Buffer> {
 // ------------------------------------------------------------------ 1. official site (Claude + web search)
 
 export async function findBrandSites(name: string, context: string): Promise<BrandSite[]> {
-  if (!aiConfigured()) throw new Error("Λείπει το ANTHROPIC_API_KEY — επικόλλησε το site της μάρκας με το χέρι.");
-  const client = new Anthropic({ maxRetries: 2, timeout: 120_000 });
+  if (!aiConfigured()) throw new Error("Δεν υπάρχει ρυθμισμένο AI (ANTHROPIC_API_KEY ή Google Vertex AI) — επικόλλησε το site της μάρκας με το χέρι.");
   const prompt = `Find the OFFICIAL website of the manufacturer / brand «${name}».
 Context — a product of this brand sold by a Greek motorcycle parts shop: «${context.slice(0, 300)}».
 The brand name may be ambiguous (other companies can share it): pick the company that matches the context.
 Prefer the brand's own site; never marketplaces (eBay, Amazon, AliExpress), shops or distributors unless no official site exists.
 Answer with ONLY a JSON object, no other text: {"sites":[{"url":"https://...","why":"one short Greek sentence"}]} — best first, at most 3, empty list if unsure.`;
 
-  const tools: Anthropic.Messages.ToolUnion[] = [{ type: "web_search_20260209", name: "web_search", max_uses: 4 }];
-  const messages: Anthropic.MessageParam[] = [{ role: "user", content: prompt }];
-  let msg: Anthropic.Message | null = null;
-  for (let i = 0; i < 4; i++) {
-    msg = await client.messages.create({ model: AI_MODEL, max_tokens: 4000, tools, messages });
-    if (msg.stop_reason !== "pause_turn") break;
-    // server-side search loop paused: send the turn back unchanged, the server resumes it
-    messages.splice(1, messages.length - 1, { role: "assistant", content: msg.content });
+  // Gemini with Google Search grounding; on failure (and with an Anthropic key) Claude below
+  let text: string | null = null;
+  if (geminiConfigured()) {
+    try {
+      text = (await geminiSearchText({ kind: "logo", prompt, maxOutput: 4000 })).text;
+    } catch (e) {
+      if (!anthropicConfigured()) throw new Error(`Google Gemini: ${geminiReason(e)}.`);
+    }
   }
-  if (!msg) return [];
+  if (text == null) text = await claudeBrandSearch(prompt);
+  return parseSites(text);
+}
+
+async function claudeBrandSearch(prompt: string): Promise<string> {
+  let msg: Anthropic.Message | null = null;
+  try {
+    ({ msg } = await runAi("logo", null, 120_000, async ({ client, provider, spend }) => {
+      // Vertex AI has only the basic web search tool (no dynamic filtering)
+      const tools: Anthropic.Messages.ToolUnion[] = [
+        provider === "vertex"
+          ? { type: "web_search_20250305", name: "web_search", max_uses: 4 }
+          : { type: "web_search_20260209", name: "web_search", max_uses: 4 },
+      ];
+      const messages: Anthropic.MessageParam[] = [{ role: "user", content: prompt }];
+      let m: Anthropic.Message | null = null;
+      for (let i = 0; i < 4; i++) {
+        m = await client.messages.create({ model: AI_MODEL, max_tokens: 4000, tools, messages });
+        spend(m);
+        if (m.stop_reason !== "pause_turn") break;
+        // server-side search loop paused: send the turn back unchanged, the server resumes it
+        messages.splice(1, messages.length - 1, { role: "assistant", content: m.content });
+      }
+      return m!;
+    }));
+  } catch (e) {
+    const err = toAiError(e);
+    throw err instanceof Error ? err : new Error(String(err));
+  }
+  if (!msg) return "";
   if (msg.stop_reason === "refusal") throw new Error("Το μοντέλο αρνήθηκε την αναζήτηση.");
-  const text = msg.content
+  return msg.content
     .filter((b): b is Anthropic.TextBlock => b.type === "text")
     .map((b) => b.text)
     .join("\n");
+}
+
+function parseSites(text: string): BrandSite[] {
   const json = text.match(/\{[\s\S]*\}/)?.[0];
   if (!json) return [];
   try {

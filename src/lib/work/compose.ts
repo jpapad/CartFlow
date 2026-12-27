@@ -323,6 +323,24 @@ export async function buildPayload(itemId: number, opts: { withImages: boolean; 
   return { preview, payload };
 }
 
+/**
+ * The supplier page was loaded but nothing gives this product a price: no catalogue price, no price typed
+ * by hand, none in the draft and none on the supplier page. A failed supplier login does not count
+ * (the price is unknown then, not missing).
+ */
+export function lacksPrice(itemId: number): boolean {
+  const item = getItem(itemId);
+  if (!item) return false;
+  const supplier = getSupplier(getScan(item.scanId)?.supplierId ?? "");
+  if (!supplier) return false;
+  const work = getWork(itemId);
+  if (!work.supplierUrl || work.supplierPrice?.loginError) return false;
+  if ((parsePrice(item.priceRaw) ?? 0) > 0 || (item.priceOverride ?? 0) > 0) return false;
+  if (typeof work.fields.price === "number" && work.fields.price > 0) return false;
+  const hint = supplierPriceHint(work.supplierPrice, supplier.profile, getCachedReference()?.data ?? null);
+  return !(hint && hint.gross > 0);
+}
+
 /** Price check of one item's current draft, without building the payload (used by the queue). */
 export function itemPriceCheck(itemId: number): PriceCheck | null {
   const item = getItem(itemId);

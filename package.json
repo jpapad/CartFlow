@@ -14,7 +14,10 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.10.0",
+    "@anthropic-ai/vertex-sdk": "^1.2.3",
+    "@google/genai": "^3.12.0",
     "cheerio": "^1.2.0",
+    "google-auth-library": "^10.9.1",
     "next": "16.4.6",
     "onnxruntime-node": "^1.31.1",
     "react": "19.3.0",

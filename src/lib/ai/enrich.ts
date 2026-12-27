@@ -4,11 +4,15 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { AiResult } from "@/lib/work/types";
 import { withSuffix } from "@/lib/work/title";
+import { AI_MODEL_ID } from "./model";
+import { geminiJson, geminiReason } from "./gemini";
+import { anthropicConfigured, anyAiConfigured, fallbackParams, geminiConfigured, ProviderFailure, runAi, vertexReason, type Provider } from "./provider";
 import { sanitizeDescription } from "./sanitize";
 
 /**
  * Phase 4 — AI enrichment with Claude (Anthropic API, server-side only).
- * The API key is read from ANTHROPIC_API_KEY (server env); it never reaches the browser.
+ * Runs on the Anthropic API (ANTHROPIC_API_KEY, server env) or Google Vertex AI (see provider.ts);
+ * no credential ever reaches the browser.
  *
  * Safety of the output:
  *  - category_ids are validated against the cached OpenCart categories; unknown ids are dropped
@@ -16,7 +20,7 @@ import { sanitizeDescription } from "./sanitize";
  *  - nothing is written to OpenCart here: the user reviews everything in the Preview & Diff card
  */
 
-export const AI_MODEL = process.env.CARTFLOW_AI_MODEL?.trim() || "claude-opus-5-5";
+export const AI_MODEL = AI_MODEL_ID;
 
 const outputSchema = z.object({
   name: z.string().describe("Product title for the shop, following the naming convention."),
@@ -55,10 +59,29 @@ export type EnrichInput = {
   categories: { id: number; path: string }[];
   defaultCategoryId: number | null;
   mainImageJpeg: Buffer | null;
+  /** for the spend ledger */
+  itemId?: number;
 };
 
 export function aiConfigured(): boolean {
-  return !!process.env.ANTHROPIC_API_KEY?.trim();
+  return anyAiConfigured();
+}
+
+/** Anthropic/Vertex SDK error → AiError with a Greek message */
+export function toAiError(e: unknown): unknown {
+  if (e instanceof ProviderFailure) {
+    if (e.provider === "vertex") return new AiError("vertex", `Google Vertex AI: ${vertexReason(e.cause)}.`);
+    e = e.cause;
+    if (e instanceof Error && e.message === "not_configured")
+      return new AiError("not_configured", "Δεν υπάρχει ρυθμισμένο AI: ANTHROPIC_API_KEY στο .env.local ή Google Vertex AI (πάνω δεξιά, στο υπόλοιπο AI).");
+  }
+  if (e instanceof Anthropic.AuthenticationError) return new AiError("auth", "Το ANTHROPIC_API_KEY απορρίφθηκε (401).");
+  if (e instanceof Anthropic.PermissionDeniedError) return new AiError("permission", "Ο λογαριασμός δεν έχει πρόσβαση στο μοντέλο ή στη λειτουργία (403).");
+  if (e instanceof Anthropic.RateLimitError) return new AiError("rate_limit", "Όριο αιτημάτων Anthropic (429) — δοκίμασε σε λίγο.");
+  if (e instanceof Anthropic.BadRequestError) return new AiError("bad_request", `Το αίτημα απορρίφθηκε (400): ${e.message.slice(0, 300)}`);
+  if (e instanceof Anthropic.APIConnectionError) return new AiError("network", "Δεν ήταν δυνατή η σύνδεση με το Anthropic API.");
+  if (e instanceof Anthropic.APIError) return new AiError("api", `Σφάλμα Anthropic API (${e.status ?? "?"}): ${e.message.slice(0, 300)}`);
+  return e;
 }
 
 const SYSTEM = `Είσαι έμπειρος copywriter και SEO specialist για ελληνικό e-shop (OpenCart).
@@ -73,11 +96,13 @@ const SYSTEM = `Είσαι έμπειρος copywriter και SEO specialist γ�
 - seo_keyword: μόνο πεζά λατινικά, αριθμοί και παύλες, να περιέχει τον κωδικό (π.χ. clutch-lifter-z125-501-ttg02).
 - category_ids: διάλεξε 1–3 ids ΜΟΝΟ από τη λίστα κατηγοριών. Προτίμησε την πιο συγκεκριμένη (βαθύτερη) κατηγορία που ταιριάζει. Αν δεν ταιριάζει καμία με σιγουριά, χρησιμοποίησε την προεπιλεγμένη κατηγορία του προμηθευτή (αν δίνεται) και γράψε warning.`;
 
-export async function enrichProduct(input: EnrichInput): Promise<{ result: AiResult; model: string; fallbackUsed: boolean }> {
-  if (!aiConfigured()) throw new AiError("not_configured", "Λείπει το ANTHROPIC_API_KEY στο .env.local (μετά από αλλαγή κάνε restart το npm run dev).");
+export async function enrichProduct(
+  input: EnrichInput,
+): Promise<{ result: AiResult; model: string; fallbackUsed: boolean; provider: Provider }> {
+  if (!aiConfigured())
+    throw new AiError("not_configured", "Λείπει το ANTHROPIC_API_KEY στο .env.local (μετά από αλλαγή κάνε restart το npm run dev) ή η ρύθμιση Google Vertex AI.");
   if (input.categories.length === 0) throw new AiError("no_categories", "Δεν υπάρχουν κατηγορίες στο cache — κάνε «Ανανέωση δεδομένων αναφοράς» στη σελίδα Σύνδεση OpenCart.");
 
-  const client = new Anthropic({ maxRetries: 2, timeout: 180_000 });
   const categoryList = input.categories.map((c) => `${c.id} | ${c.path}`).join("\n");
 
   const facts = [
@@ -105,39 +130,77 @@ export async function enrichProduct(input: EnrichInput): Promise<{ result: AiRes
   }
   userContent.push({ type: "text", text: `${facts}\n\nΓράψε τα πεδία του νέου προϊόντος.` });
 
-  let msg;
-  try {
-    msg = await client.beta.messages.parse({
-      model: AI_MODEL,
-      max_tokens: 12000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-      system: [
-        { type: "text", text: SYSTEM },
-        // Large and identical across products → cached prefix (cheaper and faster from the 2nd product on).
-        { type: "text", text: `Λίστα κατηγοριών OpenCart (category_id | διαδρομή):\n${categoryList}`, cache_control: { type: "ephemeral" } },
-      ],
-      messages: [{ role: "user", content: userContent }],
-      output_config: { format: betaZodOutputFormat(outputSchema), effort: "medium" },
-    });
-  } catch (e) {
-    if (e instanceof Anthropic.AuthenticationError) throw new AiError("auth", "Το ANTHROPIC_API_KEY απορρίφθηκε (401).");
-    if (e instanceof Anthropic.PermissionDeniedError) throw new AiError("permission", "Ο λογαριασμός δεν έχει πρόσβαση στο μοντέλο ή στη λειτουργία (403).");
-    if (e instanceof Anthropic.RateLimitError) throw new AiError("rate_limit", "Όριο αιτημάτων Anthropic (429) — δοκίμασε σε λίγο.");
-    if (e instanceof Anthropic.BadRequestError) throw new AiError("bad_request", `Το αίτημα απορρίφθηκε (400): ${e.message.slice(0, 300)}`);
-    if (e instanceof Anthropic.APIConnectionError) throw new AiError("network", "Δεν ήταν δυνατή η σύνδεση με το Anthropic API.");
-    if (e instanceof Anthropic.APIError) throw new AiError("api", `Σφάλμα Anthropic API (${e.status ?? "?"}): ${e.message.slice(0, 300)}`);
-    throw e;
-  }
+  type Out = z.infer<typeof outputSchema>;
+  type Got = { out: Out; usage: AiResult["usage"]; model: string; provider: Provider; fallbackUsed: boolean; notes: string[] };
 
-  if (msg.stop_reason === "refusal") {
-    throw new AiError("refusal", `Το μοντέλο αρνήθηκε το αίτημα${msg.stop_details?.explanation ? `: ${msg.stop_details.explanation}` : "."}`);
-  }
-  if (msg.stop_reason === "max_tokens") throw new AiError("truncated", "Η απάντηση κόπηκε (max_tokens). Δοκίμασε ξανά.");
-  const out = msg.parsed_output;
-  if (!out) throw new AiError("parse", "Η απάντηση του μοντέλου δεν είχε την αναμενόμενη μορφή.");
+  // Claude (Anthropic API, or Vertex with fallback to Anthropic — see runAi)
+  const viaClaude = async (notes: string[]): Promise<Got> => {
+    let usage: AiResult["usage"] = undefined;
+    let run;
+    try {
+      run = await runAi("product", input.itemId ?? null, 180_000, async ({ client, provider, spend }) => {
+        const m = await client.beta.messages.parse({
+          model: AI_MODEL,
+          max_tokens: 12000,
+          ...fallbackParams(provider),
+          system: [
+            { type: "text", text: SYSTEM },
+            // Large (~1.700 categories) and identical across products → cached prefix. 1-hour cache: products are
+            // usually minutes apart (images, checks), so a 5-minute cache expired and every product paid the
+            // write again; the 1-hour write costs more once but every later product within the hour reads it cheaply.
+            {
+              type: "text",
+              text: `Λίστα κατηγοριών OpenCart (category_id | διαδρομή):\n${categoryList}`,
+              cache_control: { type: "ephemeral", ttl: "1h" },
+            },
+          ],
+          messages: [{ role: "user", content: userContent }],
+          output_config: { format: betaZodOutputFormat(outputSchema), effort: "medium" },
+        });
+        // billed whatever the outcome below (refusal, cut off, bad format) → ledger first
+        usage = spend(m);
+        return m;
+      });
+    } catch (e) {
+      throw toAiError(e);
+    }
+    const msg = run.msg;
+    if (msg.stop_reason === "refusal") {
+      throw new AiError("refusal", `Το μοντέλο αρνήθηκε το αίτημα${msg.stop_details?.explanation ? `: ${msg.stop_details.explanation}` : "."}`);
+    }
+    if (msg.stop_reason === "max_tokens") throw new AiError("truncated", "Η απάντηση κόπηκε (max_tokens). Δοκίμασε ξανά.");
+    const out = msg.parsed_output;
+    if (!out) throw new AiError("parse", "Η απάντηση του μοντέλου δεν είχε την αναμενόμενη μορφή.");
+    const fallbackUsed = (msg.usage.iterations ?? []).some((i) => i.type === "fallback_message");
+    if (fallbackUsed) notes.push(`Το αίτημα εξυπηρετήθηκε από εφεδρικό μοντέλο (${msg.model}).`);
+    if (run.switched) notes.push(run.switched);
+    // assigned inside the attempt callback (TS cannot see that)
+    return { out, usage: usage as AiResult["usage"], model: msg.model, provider: run.provider, fallbackUsed, notes };
+  };
 
-  const fallbackUsed = (msg.usage.iterations ?? []).some((i) => i.type === "fallback_message");
+  let got: Got;
+  if (geminiConfigured()) {
+    try {
+      const g = await geminiJson({
+        kind: "product",
+        itemId: input.itemId ?? null,
+        // same text as Claude's system blocks, category list included: a stable prefix → implicit cache
+        system: `${SYSTEM}\n\nΛίστα κατηγοριών OpenCart (category_id | διαδρομή):\n${categoryList}`,
+        text: `${facts}\n\nΓράψε τα πεδία του νέου προϊόντος.`,
+        imageJpeg: input.mainImageJpeg,
+        schema: outputSchema,
+        thinking: "high",
+        maxOutput: 16000,
+      });
+      got = { out: g.data, usage: g.usage, model: g.model, provider: "gemini", fallbackUsed: false, notes: [] };
+    } catch (e) {
+      if (!anthropicConfigured()) throw new AiError("gemini", `Google Gemini: ${geminiReason(e)}.`);
+      got = await viaClaude([`Το Gemini απέτυχε (${geminiReason(e)}) — έγινε με Claude.`]);
+    }
+  } else {
+    got = await viaClaude([]);
+  }
+  const { out, model, provider, fallbackUsed } = got;
 
   // ---- validate & normalize
   const validIds = new Set(input.categories.map((c) => c.id));
@@ -157,11 +220,12 @@ export async function enrichProduct(input: EnrichInput): Promise<{ result: AiRes
     .replace(/^-+|-+$/g, "")
     .slice(0, 180);
 
-  if (fallbackUsed) warnings.push(`Το αίτημα εξυπηρετήθηκε από εφεδρικό μοντέλο (${msg.model}).`);
+  warnings.push(...got.notes);
 
   return {
-    model: msg.model,
+    model,
     fallbackUsed,
+    provider,
     result: {
       name: name.slice(0, 255),
       description_html: sanitizeDescription(out.description_html),
@@ -173,6 +237,7 @@ export async function enrichProduct(input: EnrichInput): Promise<{ result: AiRes
       category_ids: cats,
       category_reason: out.category_reason,
       warnings,
+      usage: got.usage && { ...got.usage, provider },
     },
   };
 }

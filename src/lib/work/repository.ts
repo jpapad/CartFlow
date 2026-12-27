@@ -182,6 +182,8 @@ export type QueueRow = {
   name: string | null;
   /** filled by the page: the title does not follow the shop convention */
   titleFix?: boolean;
+  /** filled by the page: supplier page loaded, but no price anywhere (see lacksPrice) */
+  noPrice?: boolean;
 };
 
 /** The work queue = items selected in any scan, plus anything already worked on / sent. */

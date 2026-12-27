@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
-import { autoSupplierAction, type AutoSupplierOutcome } from "@/app/actions/work";
+import { autoSupplierAction, parkPricelessAction, type AutoSupplierOutcome } from "@/app/actions/work";
 import { Notice } from "@/components/ui";
 import type { QueueRow } from "@/lib/work/repository";
 
@@ -24,9 +24,24 @@ export function SupplierBulkBox({ rows }: { rows: QueueRow[] }) {
   const [progress, setProgress] = useState<{ at: number; of: number } | null>(null);
   const [done, setDone] = useState<Done[] | null>(null);
   const [stopNote, setStopNote] = useState<string | null>(null);
+  const [parked, setParked] = useState<{ itemId: number; code: string }[] | null>(null);
+  const [parkError, setParkError] = useState<string | null>(null);
+  const [parking, setParking] = useState(false);
   const stop = useRef(false);
+  // loaded earlier (by hand or by a previous run) but no price anywhere
+  const priceless = rows.filter((r) => r.noPrice);
 
-  if (todo.length === 0 && !done) return null;
+  if (todo.length === 0 && !done && priceless.length === 0 && !parked) return null;
+
+  /** products without a price leave the queue («Αργότερα» in their catalogue, «Επαναφορά» from there) */
+  const park = async (ids: number[]) => {
+    if (!ids.length) return;
+    setParking(true);
+    const res = await parkPricelessAction(ids);
+    setParking(false);
+    if (res.ok) setParked((p) => [...(p ?? []), ...res.data.parked]);
+    else setParkError(res.error);
+  };
 
   const run = async () => {
     const list = todo.map((r) => ({ id: r.itemId, code: r.code }));
@@ -34,6 +49,8 @@ export function SupplierBulkBox({ rows }: { rows: QueueRow[] }) {
     setRunning(true);
     setDone([]);
     setStopNote(null);
+    setParked(null);
+    setParkError(null);
     const out: Done[] = [];
     let errorsInRow = 0;
     for (let i = 0; i < list.length; i++) {
@@ -57,6 +74,8 @@ export function SupplierBulkBox({ rows }: { rows: QueueRow[] }) {
       }
       if (i < list.length - 1 && o.status !== "skip") await new Promise((r) => setTimeout(r, PAUSE_MS));
     }
+    // loaded, but the supplier page shows no price → out of the queue right away
+    await park(out.filter((o) => o.status === "loaded" && !o.price && !o.loginError).map((o) => o.itemId));
     setRunning(false);
     setProgress(null);
     router.refresh();
@@ -85,7 +104,7 @@ export function SupplierBulkBox({ rows }: { rows: QueueRow[] }) {
               <span className="muted">— εικόνες, περιγραφή και τιμή από το site του, ένα-ένα (μόνο ανάγνωση)</span>
             </>
           ) : (
-            <span className="muted">Όλα τα ανοιχτά προϊόντα έχουν σελίδα προμηθευτή.</span>
+            <span className="muted">Όλα τα ανοιχτά προϊόντα έχουν σελίδα προμηθευτή — όσα δεν έχουν τιμή βγαίνουν από την ουρά.</span>
           )}
         </div>
         {running ? (
@@ -94,7 +113,7 @@ export function SupplierBulkBox({ rows }: { rows: QueueRow[] }) {
           </button>
         ) : (
           todo.length > 0 && (
-            <button className="btn h-9 text-xs" onClick={run}>
+            <button className="btn-primary h-9 text-xs" onClick={run}>
               Φόρτωση από προμηθευτή ({todo.length})
             </button>
           )
@@ -126,8 +145,37 @@ export function SupplierBulkBox({ rows }: { rows: QueueRow[] }) {
               items={guessed.map((d) => ({ ...d, note: "έλεγξε" }))}
             />
           )}
-          {noPrice.length > 0 && (
-            <ItemList label="Χωρίς τιμή στη σελίδα του προμηθευτή:" items={noPrice.map((d) => ({ ...d, note: "βάλε τιμή" }))} />
+        </div>
+      )}
+      {!running && (priceless.length > 0 || parked || parkError) && (
+        <div className="space-y-2 px-5 pb-3 text-sm">
+          {parkError && <Notice tone="error">{parkError}</Notice>}
+          {parked && parked.length > 0 && (
+            <Notice tone="info">
+              {parked.length} χωρίς τιμή βγήκαν από την ουρά ({parked.map((p) => p.code).join(", ")}). Είναι στα{" "}
+              <Link href={`/scans/${rows[0]?.scanId}?tab=parked`} className="underline">
+                «Παραμερισμένα» του καταλόγου
+              </Link>{" "}
+              — «Επαναφορά» από εκεί, αν βρεις τιμή.
+            </Notice>
+          )}
+          {priceless.length > 0 && (
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="min-w-0 flex-1 text-xs">
+                <span className="muted">Χωρίς τιμή (ούτε στον κατάλογο ούτε στο site του προμηθευτή):</span>{" "}
+                {priceless.map((r, i) => (
+                  <span key={r.itemId}>
+                    {i > 0 && ", "}
+                    <Link href={`/work/${r.itemId}`} className="font-mono underline decoration-dotted">
+                      {r.code}
+                    </Link>
+                  </span>
+                ))}
+              </div>
+              <button className="btn h-9 text-xs" disabled={parking} onClick={() => park(priceless.map((r) => r.itemId)).then(() => router.refresh())}>
+                {parking ? "…" : `Έξω από την ουρά (${priceless.length})`}
+              </button>
+            </div>
           )}
         </div>
       )}

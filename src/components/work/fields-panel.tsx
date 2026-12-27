@@ -3,6 +3,7 @@
 import { useMemo, useState, useSyncExternalStore, useTransition } from "react";
 import { addManufacturerAliasAction, createManufacturerAction, generateAiAction, resetFieldsAction, saveFieldsAction } from "@/app/actions/work";
 import { Badge, Notice } from "@/components/ui";
+import { CREDIT_EVENT } from "@/components/shell/credit-meter";
 import { LogoPicker } from "@/components/manufacturers/logo-picker";
 import type { LogoCandidate } from "@/lib/manufacturers/logo";
 import { nameKey, type ManufacturerHint } from "@/lib/suppliers/manufacturer";
@@ -82,6 +83,7 @@ export function FieldsPanel({
     setMsg({ tone: "info", text: `Το ${modelName} γράφει… (10–60″)` });
     const r = await generateAiAction(itemId);
     setAiBusy(false);
+    window.dispatchEvent(new Event(CREDIT_EVENT));
     if (!r.ok) setMsg({ tone: "error", text: r.error });
     // success: the page refreshes and this panel remounts with the new fields (key = ai time)
   };
@@ -540,6 +542,21 @@ const plain = (html: string) =>
 /** Fallback when localStorage is unavailable (private mode). */
 const memo = new Map<string, string>();
 
+/** What this AI run cost, and whether the category list came from the cache (cheap) or was written to it. */
+function AiCost({ u }: { u: NonNullable<AiResult["usage"]> }) {
+  const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1).replace(".", ",")}k` : String(n));
+  const title =
+    `tokens — είσοδος: ${k(u.input)}, εγγραφή cache: ${k(u.cacheWrite)}, από cache: ${k(u.cacheRead)}, έξοδος: ${k(u.output)}` +
+    (u.usd == null ? " (άγνωστη τιμή για αυτό το μοντέλο)" : "");
+  return (
+    <span className="muted text-xs tabular-nums" title={title}>
+      · {u.usd == null ? "κόστος ;" : `$${u.usd.toFixed(3)}`}
+      {u.provider === "vertex" ? " · Claude μέσω Google" : u.provider === "gemini" ? " · Gemini" : ""}
+      {u.cacheRead > 0 ? " · κατηγορίες από cache ✓" : u.cacheWrite > 0 ? " · κατηγορίες γράφτηκαν στην cache" : ""}
+    </span>
+  );
+}
+
 /**
  * The AI proposes, the user decides: every AI value that differs from the current field, with
  * accept / reject. Rejections are remembered in this browser for this AI run only.
@@ -608,6 +625,7 @@ function AiSuggestions({
       <div className="flex flex-wrap items-center gap-2 bg-primary-soft px-3 py-2 text-sm">
         <span className="font-semibold text-primary-text">✦ Προτάσεις AI</span>
         <span className="muted text-xs">{aiModel}</span>
+        {ai.usage && <AiCost u={ai.usage} />}
         {pending.length > 1 && !disabled && (
           <span className="ml-auto flex gap-1">
             <button className="btn h-8 px-3 text-xs" onClick={() => reject(pending)}>

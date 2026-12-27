@@ -32,7 +32,12 @@ export type AiResult = {
   category_ids: number[];
   category_reason: string;
   warnings: string[];
+  /** tokens and cost of the request that produced this result (missing on results saved before 2026-12-16) */
+  usage?: AiUsage;
 };
+
+/** What one AI request used: plain input, cache writes, cache reads (cheap), output; usd = null for a model without a known price. */
+export type AiUsage = { input: number; cacheWrite: number; cacheRead: number; output: number; webSearches?: number; usd: number | null; provider?: "anthropic" | "vertex" | "gemini" };
 
 export type SendStatus = "none" | "sending" | "sent" | "error";
 

@@ -10,12 +10,12 @@ import { BridgeError, createManufacturer, setManufacturerImage } from "@/lib/ope
 import { getCachedReference, refreshReference } from "@/lib/opencart/reference-cache";
 import { readCandidate } from "@/lib/manufacturers/logo";
 import { nameKey } from "@/lib/suppliers/manufacturer";
-import { getItem, getScan } from "@/lib/scans/repository";
+import { getItem, getScan, setDecision } from "@/lib/scans/repository";
 import { getSupplier, saveSupplier } from "@/lib/suppliers/repository";
 import { autoPick, fetchProductPage, searchSupplier } from "@/lib/suppliers/scrape";
 import { supplierJar } from "@/lib/suppliers/session";
 import { applyTransform } from "@/lib/suppliers/transform";
-import { AI_FIELDS, applyAi, buildPayload, defaultLanguageId, initialFields, supplierPriceHint, titleDropWords, titleRuleForItem, titleSuffixFor, type InsertPreview } from "@/lib/work/compose";
+import { AI_FIELDS, applyAi, buildPayload, defaultLanguageId, initialFields, lacksPrice, supplierPriceHint, titleDropWords, titleRuleForItem, titleSuffixFor, type InsertPreview } from "@/lib/work/compose";
 import {
   assertEditable,
   getWork,
@@ -147,6 +147,31 @@ export async function autoSupplierAction(itemId: number): Promise<ActionResult<A
   });
 }
 
+/**
+ * Products whose supplier page has no price leave the queue: they are set aside («Αργότερα») in their
+ * catalogue, where «Επαναφορά» brings them back. Re-checked here — only products that still lack a price.
+ */
+export async function parkPricelessAction(itemIds: number[]): Promise<ActionResult<{ parked: { itemId: number; code: string }[] }>> {
+  return guard(() => {
+    const ids = z.array(itemIdSchema).max(5000).parse(itemIds);
+    const byScan = new Map<string, { itemId: number; code: string }[]>();
+    for (const id of ids) {
+      const item = getItem(id);
+      if (!item || !lacksPrice(id)) continue;
+      const w = getWork(id);
+      if (w.sendStatus === "sent" || w.sendStatus === "sending") continue;
+      byScan.set(item.scanId, [...(byScan.get(item.scanId) ?? []), { itemId: id, code: item.code }]);
+    }
+    const parked: { itemId: number; code: string }[] = [];
+    for (const [scanId, list] of byScan) {
+      setDecision(scanId, list.map((x) => x.itemId), "later");
+      parked.push(...list);
+    }
+    if (parked.length) refresh();
+    return { parked };
+  });
+}
+
 export async function pickCandidateAction(itemId: number, url: string) {
   return guard(async () => {
     const { id, profile } = ctx(itemId);
@@ -247,6 +272,7 @@ export async function generateAiAction(itemId: number) {
         categories: ref.categories.filter((c) => c.language_id === lang).map((c) => ({ id: c.category_id, path: c.path })),
         defaultCategoryId: profile.defaultCategoryId,
         mainImageJpeg: main,
+        itemId: id,
       });
       saveAi(id, result, model);
       // Non-destructive: the AI fills fields that are empty or untouched (still the catalogue

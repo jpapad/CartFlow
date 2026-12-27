@@ -1,9 +1,10 @@
 import "server-only";
-import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { baseTitle, sameLetters, withSuffix } from "@/lib/work/title";
-import { AI_MODEL, AiError, aiConfigured } from "./enrich";
+import { AI_MODEL, AiError, aiConfigured, toAiError } from "./enrich";
+import { geminiJson, geminiReason } from "./gemini";
+import { anthropicConfigured, fallbackParams, geminiConfigured, runAi } from "./provider";
 
 /**
  * Adds Greek accents to titles already put in the shop convention by `baseTitle`.
@@ -33,33 +34,44 @@ export async function fixTitles(items: { id: number; title: string; suffix: stri
     if (!greek.includes(i)) out.push({ id: i.id, before: i.title, after: base.get(i.id)!, note: null });
   if (greek.length === 0) return out;
   if (!aiConfigured())
-    throw new AiError("not_configured", "Λείπει το ANTHROPIC_API_KEY στο .env.local — χωρίς αυτό δεν μπαίνουν τόνοι.");
+    throw new AiError("not_configured", "Δεν υπάρχει ρυθμισμένο AI (ANTHROPIC_API_KEY ή Google Vertex AI) — χωρίς αυτό δεν μπαίνουν τόνοι.");
 
-  const client = new Anthropic({ maxRetries: 2, timeout: 120_000 });
   for (let k = 0; k < greek.length; k += 60) {
     const chunk = greek.slice(k, k + 60);
     const list = chunk.map((i) => JSON.stringify({ id: i.id, title: base.get(i.id) })).join("\n");
-    let msg;
-    try {
-      msg = await client.beta.messages.parse({
-        model: AI_MODEL,
-        max_tokens: 8000,
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default",
-        system: SYSTEM,
-        messages: [{ role: "user", content: `Τίτλοι (ένας ανά γραμμή, JSON):\n${list}` }],
-        output_config: { format: betaZodOutputFormat(outputSchema), effort: "low" },
-      });
-    } catch (e) {
-      if (e instanceof Anthropic.AuthenticationError) throw new AiError("auth", "Το ANTHROPIC_API_KEY απορρίφθηκε (401).");
-      if (e instanceof Anthropic.RateLimitError) throw new AiError("rate_limit", "Όριο αιτημάτων Anthropic (429) — δοκίμασε σε λίγο.");
-      if (e instanceof Anthropic.APIConnectionError) throw new AiError("network", "Δεν ήταν δυνατή η σύνδεση με το Anthropic API.");
-      if (e instanceof Anthropic.APIError) throw new AiError("api", `Σφάλμα Anthropic API (${e.status ?? "?"}): ${e.message.slice(0, 300)}`);
-      throw e;
+    const ask = `Τίτλοι (ένας ανά γραμμή, JSON):\n${list}`;
+    let titles: { id: number; title: string }[] | null = null;
+    if (geminiConfigured()) {
+      try {
+        titles = (await geminiJson({ kind: "titles", itemId: null, system: SYSTEM, text: ask, schema: outputSchema, thinking: "low", maxOutput: 12000 })).data
+          .titles;
+      } catch (e) {
+        if (!anthropicConfigured()) throw new AiError("gemini", `Google Gemini: ${geminiReason(e)}.`);
+      }
     }
-    if (msg.stop_reason === "refusal") throw new AiError("refusal", "Το μοντέλο αρνήθηκε το αίτημα.");
-    if (msg.stop_reason === "max_tokens") throw new AiError("truncated", "Η απάντηση κόπηκε — δοκίμασε με λιγότερα προϊόντα.");
-    const got = new Map((msg.parsed_output?.titles ?? []).map((t) => [t.id, t.title.replace(/\s+/g, " ").trim()]));
+    if (!titles) {
+      let msg;
+      try {
+        ({ msg } = await runAi("titles", null, 120_000, async ({ client, provider, spend }) => {
+          const m = await client.beta.messages.parse({
+            model: AI_MODEL,
+            max_tokens: 8000,
+            ...fallbackParams(provider),
+            system: SYSTEM,
+            messages: [{ role: "user", content: ask }],
+            output_config: { format: betaZodOutputFormat(outputSchema), effort: "low" },
+          });
+          spend(m);
+          return m;
+        }));
+      } catch (e) {
+        throw toAiError(e);
+      }
+      if (msg.stop_reason === "refusal") throw new AiError("refusal", "Το μοντέλο αρνήθηκε το αίτημα.");
+      if (msg.stop_reason === "max_tokens") throw new AiError("truncated", "Η απάντηση κόπηκε — δοκίμασε με λιγότερα προϊόντα.");
+      titles = msg.parsed_output?.titles ?? [];
+    }
+    const got = new Map(titles.map((t) => [t.id, t.title.replace(/\s+/g, " ").trim()]));
     for (const i of chunk) {
       const ref = base.get(i.id)!;
       const ai = got.get(i.id);

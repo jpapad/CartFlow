@@ -212,6 +212,24 @@ const MIGRATIONS: string[] = [
      undone_at TEXT
    );
    CREATE INDEX idx_tax_fixes_item ON tax_fixes(item_id, id);`,
+  // v15 — what every Anthropic request cost (computed from its usage), for the credit meter:
+  // the API has no balance endpoint, so remaining = balance the user typed − spend since then
+  `CREATE TABLE ai_spend (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     at TEXT NOT NULL,
+     kind TEXT NOT NULL,              -- product | titles | logo
+     item_id INTEGER,
+     model TEXT NOT NULL,
+     input INTEGER NOT NULL,
+     cache_write INTEGER NOT NULL,
+     cache_read INTEGER NOT NULL,
+     output INTEGER NOT NULL,
+     web_searches INTEGER NOT NULL DEFAULT 0,
+     usd REAL                         -- null: model without a known price
+   );
+   CREATE INDEX idx_ai_spend_at ON ai_spend(at);`,
+  // v16 — which service ran the request (anthropic | vertex): each has its own balance in the meter
+  `ALTER TABLE ai_spend ADD COLUMN provider TEXT NOT NULL DEFAULT 'anthropic';`,
 ];
 
 function open(): DatabaseSync {
